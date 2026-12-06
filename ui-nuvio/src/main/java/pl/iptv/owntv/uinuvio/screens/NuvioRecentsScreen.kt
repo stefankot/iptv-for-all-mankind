@@ -3,6 +3,7 @@ package pl.iptv.owntv.uinuvio.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -64,6 +66,7 @@ fun NuvioRecentsScreen(
     var recentTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var resumeTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var menuTile by remember { mutableStateOf<NuvioTile?>(null) }
+    val followedShows by stateStore.followedShows.collectAsStateWithLifecycle()
     val firstFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -182,15 +185,16 @@ fun NuvioRecentsScreen(
         }
     }
     menuTile?.let { tile ->
+        val pr = tile.programme
+        val isFollowed = pr != null && followedShows.any {
+            it.showKey == pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity.normalizeTitle(pr.title)
+        }
         NuvioTileActionPanel(
             tile = tile,
-            isFavoriteChannel = tile.channel.id in stateStore.favorites.value,
+            isFollowed = isFollowed,
             onPlay = { playTile(tile) },
-            onOpenDetail = tile.programme?.let { pr -> { onOpenProgramme(tile.channel, pr) } },
-            onToggleFavoriteChannel = {
-                stateStore.toggleFavorite(tile.channel.id)
-                menuTile = null
-            },
+            onOpenDetail = pr?.let { pItem -> { onOpenProgramme(tile.channel, pItem) } },
+            onToggleFollow = pr?.let { pItem -> { stateStore.toggleFollowShow(pItem.title) } },
             onDismiss = { menuTile = null },
         )
     }

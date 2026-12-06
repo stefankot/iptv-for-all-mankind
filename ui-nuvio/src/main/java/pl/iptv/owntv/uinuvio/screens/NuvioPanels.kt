@@ -676,10 +676,10 @@ fun NuvioCountryPanel(
 @Composable
 fun NuvioTileActionPanel(
     tile: pl.iptv.owntv.uinuvio.engine.NuvioTile,
-    isFavoriteChannel: Boolean,
+    isFollowed: Boolean,
     onPlay: () -> Unit,
     onOpenDetail: (() -> Unit)?,
-    onToggleFavoriteChannel: () -> Unit,
+    onToggleFollow: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val p = NuvioColor
@@ -707,34 +707,34 @@ fun NuvioTileActionPanel(
                 tone = NuvioTone.Secondary,
             )
             NuvioListRow(
-                label = if (tile.mark == pl.iptv.owntv.uinuvio.engine.NuvioTileMark.RESUME) {
-                    "Wznów oglądanie"
-                } else if (tile.mark == pl.iptv.owntv.uinuvio.engine.NuvioTileMark.ARCHIVE) {
-                    "Odtwórz z archiwum"
-                } else {
-                    stringResource(R.string.nuvio_action_watch_live)
-                },
+                label = stringResource(
+                    if (tile.mark == pl.iptv.owntv.uinuvio.engine.NuvioTileMark.ARCHIVE ||
+                        tile.mark == pl.iptv.owntv.uinuvio.engine.NuvioTileMark.RESUME
+                    ) R.string.nuvio_detail_watch_archive else R.string.nuvio_detail_watch_live,
+                ),
                 icon = "play",
                 focusRequester = firstFocus,
                 onClick = { onDismiss(); onPlay() },
             )
             if (onOpenDetail != null) {
                 NuvioListRow(
-                    label = stringResource(R.string.nuvio_player_detail),
+                    label = stringResource(R.string.nuvio_detail_info),
                     icon = "info",
                     onClick = { onDismiss(); onOpenDetail() },
                 )
             }
-            NuvioListRow(
-                label = stringResource(
-                    if (isFavoriteChannel) R.string.nuvio_action_fav_remove else R.string.nuvio_action_fav_add,
-                ),
-                icon = "heart",
-                onClick = onToggleFavoriteChannel,
-            )
+            if (onToggleFollow != null) {
+                NuvioListRow(
+                    label = stringResource(
+                        if (isFollowed) R.string.nuvio_detail_following else R.string.nuvio_detail_follow,
+                    ),
+                    icon = "heart",
+                    onClick = onToggleFollow,
+                )
+            }
             Spacer(Modifier.weight(1f))
             NuvioListRow(
-                label = stringResource(R.string.nuvio_action_close),
+                label = stringResource(R.string.nuvio_close),
                 icon = "close",
                 onClick = onDismiss,
             )

@@ -345,15 +345,16 @@ fun NuvioDiscoverScreen(
         }
     }
     menuTile?.let { tile ->
+        val pr = tile.programme
+        val isFollowed = pr != null && followedShows.any {
+            it.showKey == pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity.normalizeTitle(pr.title)
+        }
         NuvioTileActionPanel(
             tile = tile,
-            isFavoriteChannel = tile.channel.id in favoriteIds,
+            isFollowed = isFollowed,
             onPlay = { playTile(tile) },
-            onOpenDetail = tile.programme?.let { pr -> { onOpenProgramme(tile.channel, pr) } },
-            onToggleFavoriteChannel = {
-                stateStore.toggleFavorite(tile.channel.id)
-                menuTile = null
-            },
+            onOpenDetail = pr?.let { pItem -> { onOpenProgramme(tile.channel, pItem) } },
+            onToggleFollow = pr?.let { pItem -> { stateStore.toggleFollowShow(pItem.title) } },
             onDismiss = { menuTile = null },
         )
     }
