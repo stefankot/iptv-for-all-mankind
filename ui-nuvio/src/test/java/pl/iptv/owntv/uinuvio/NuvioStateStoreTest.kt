@@ -163,7 +163,7 @@ class NuvioStateStoreTest {
         val ctx = testContext()
         val nuvioDir = File(ctx.filesDir, "nuvio_ui").apply { mkdirs() }
         File(nuvioDir, "my_list.json").writeText(
-            """[{"k":"1|1000|Morderstwo w Limoges (odc. 3)","title":"Morderstwo w Limoges (odc. 3)","cid":1,"cn":"13 Ulica","epg":"13ulica.pl","s":1000,"e":5000,"at":1700000000000}]""",
+            """[{"key":"1|1000|Morderstwo w Limoges (odc. 3)","title":"Morderstwo w Limoges (odc. 3)","cid":1,"cname":"13 Ulica","epg":"13ulica.pl","start":1000,"stop":5000,"at":1700000000000}]""",
         )
 
         val store = NuvioStateStore(ctx, PhysicalMemoryRegulator(ctx))
