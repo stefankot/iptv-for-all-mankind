@@ -2014,7 +2014,11 @@ class LiveViewModel(
     fun currentCatchupProgrammeStartMs(): Long? = if (_catchupActive.value) playingCatchupProgramme?.startMs else null
 
     /** Replay a past programme from the channel's archive (seekable, like the Guide's "Watch from start"). */
-    fun playCatchupProgramme(ch: ChannelEntity, programme: tv.own.owntv.core.database.entity.EpgProgrammeEntity) {
+    fun playCatchupProgramme(
+        ch: ChannelEntity,
+        programme: tv.own.owntv.core.database.entity.EpgProgrammeEntity,
+        startPositionMs: Long = 0L,
+    ) {
         // The controller's one tune job: a live tune still resolving is cancelled rather than starting
         // over the programme a moment later.
         live.launch {
@@ -2039,6 +2043,7 @@ class LiveViewModel(
             // fresh create_link on Retry.
             player.play(
                 url, title = ch.name, subtitle = programme.title, logoUrl = ch.displayLogoUrl, isLive = false, isArchive = true,
+                startPositionMs = startPositionMs,
                 userAgent = sourceUa, httpHeaders = headersFor(ch), contentKey = tv.own.owntv.core.player.catchupPinKey(ch),
                 reconnectProvider = archiveUrls.reconnectFor(ch, programme),
                 programmeLengthMs = (programme.stopMs - programme.startMs).takeIf { it > 0 },

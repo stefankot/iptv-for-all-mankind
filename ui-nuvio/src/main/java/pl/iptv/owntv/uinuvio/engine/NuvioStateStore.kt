@@ -69,6 +69,9 @@ class NuvioStateStore(
     private val _returnFocus = MutableStateFlow<NuvioReturnFocus?>(null)
     val returnFocus: StateFlow<NuvioReturnFocus?> = _returnFocus.asStateFlow()
 
+    @Volatile
+    var selectedGuideFilterId: Long = -1L
+
     private val firedReminderKeys = ConcurrentHashMap.newKeySet<String>()
 
     private val catchupDepthDays = ConcurrentHashMap<Long, Int>()

@@ -211,6 +211,8 @@ object NuvioProgrammeDecorators {
             .replace(HTML_TAG_RX, "")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
+            .replace("\\\"", "\"")
+            .replace("\\'", "'")
             .replace("&#39;", "'")
             .replace("&apos;", "'")
             .replace("&lt;", "<")

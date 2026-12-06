@@ -88,14 +88,18 @@ fun NuvioLivePreviewBox(
             bridge.PreviewSurface(Modifier.fillMaxSize())
         } else {
             val cover = programme?.imageUrl ?: channel?.logoUrl
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val hasProgCover = !programme?.imageUrl.isNullOrBlank()
+            Box(
+                Modifier.fillMaxSize(),
+                contentAlignment = if (hasProgCover) Alignment.Center else Alignment.TopCenter,
+            ) {
                 if (!cover.isNullOrBlank()) {
                     NuvioMedia(
                         src = cover,
                         alt = channel?.displayName ?: "",
-                        modifier = if (programme?.imageUrl != null) Modifier.fillMaxSize()
-                        else Modifier.size(NuvioSize.LogoPlayerW, NuvioSize.ChannelH),
-                        contentScale = if (programme?.imageUrl != null) ContentScale.Crop else ContentScale.Fit,
+                        modifier = if (hasProgCover) Modifier.fillMaxSize()
+                        else Modifier.padding(top = NuvioSpacing.Space16).size(132.dp, 54.dp),
+                        contentScale = if (hasProgCover) ContentScale.Crop else ContentScale.Fit,
                     )
                 } else {
                     NuvioText(
@@ -103,6 +107,7 @@ fun NuvioLivePreviewBox(
                         variant = NuvioTextVariant.TitleScreen,
                         tone = NuvioTone.Secondary,
                         lines = 2,
+                        modifier = Modifier.padding(top = NuvioSpacing.Space20),
                     )
                 }
             }

@@ -199,14 +199,7 @@ private class AppNuvioPlaybackBridge(
                 title = programme.title,
                 description = programme.description,
             )
-            liveVm.playCatchupProgramme(chEntity, epgEntity)
-            if (startOffsetMs > 0L) {
-                withTimeoutOrNull(12_000L) {
-                    liveVm.player.isPlaying.first { it }
-                }?.let {
-                    liveVm.player.seekTo(startOffsetMs)
-                }
-            }
+            liveVm.playCatchupProgramme(chEntity, epgEntity, startOffsetMs)
         }
     }
 
