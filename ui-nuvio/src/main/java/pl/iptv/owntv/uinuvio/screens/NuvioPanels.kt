@@ -123,7 +123,7 @@ fun NuvioChannelOptionsPanel(
         val nowMs = System.currentTimeMillis()
         value = repo.findEpgCandidatesForChannel(channel.name).map { (epgId, candName) ->
             val preview = repo.loadGuideRow(
-                channel = channel.copy(id = "cand_$epgId", name = candName, epgChannelId = epgId),
+                channel = channel.copy(id = -100_000L - (epgId.hashCode().toLong() and 0x7FFFFFFFL), name = candName, epgChannelId = epgId),
                 fromMs = nowMs - 14_400_000L,
                 toMs = nowMs + 14_400_000L,
                 withDescription = false,
@@ -643,10 +643,14 @@ fun NuvioCountryPanel(
     ) {
         NuvioPanelOverlay(
             title = stringResource(R.string.nuvio_country_title),
-            subtitle = stringResource(R.string.nuvio_country_sub),
             modifier = Modifier.fillMaxHeight(),
             width = NuvioSize.PanelW,
         ) {
+            NuvioText(
+                text = stringResource(R.string.nuvio_country_sub),
+                variant = NuvioTextVariant.BodySmall,
+                tone = NuvioTone.Secondary,
+            )
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),

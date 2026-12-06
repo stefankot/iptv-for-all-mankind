@@ -254,10 +254,7 @@ class NuvioEngineRepository(
                 if (out.size < limit && prefCatIds.isNotEmpty()) {
                     fetchTier("t.categoryId IN (${prefCatIds.take(300).joinToString(",")})", emptySet())
                 }
-                if (onlyCountry && out.isNotEmpty()) {
-                    return@withContext out
-                }
-                if (out.size < limit && hlsIds.isNotEmpty() && (!onlyCountry || prefCountry == "PL")) {
+                if (!(onlyCountry && out.isNotEmpty()) && out.size < limit && hlsIds.isNotEmpty() && (!onlyCountry || prefCountry == "PL")) {
                     fetchTier("t.sourceId IN (${hlsIds.joinToString(",")})", disabledCats)
                 }
             }
