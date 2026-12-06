@@ -51,10 +51,11 @@ class NuvioLiveRace(
 
     private val probeClient by lazy {
         baseHttp.newBuilder()
-            .connectTimeout(2000, TimeUnit.MILLISECONDS)
-            .readTimeout(2000, TimeUnit.MILLISECONDS)
-            .callTimeout(2400, TimeUnit.MILLISECONDS)
+            .connectTimeout(3200, TimeUnit.MILLISECONDS)
+            .readTimeout(3200, TimeUnit.MILLISECONDS)
+            .callTimeout(4000, TimeUnit.MILLISECONDS)
             .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
@@ -128,7 +129,10 @@ class NuvioLiveRace(
                 if (candScore < topScore - 500) {
                     delay(HIGH_QUALITY_HEAD_START_MS)
                 }
+                val ct0 = SystemClock.elapsedRealtime()
                 val ok = runCatching { probeLiveStreamAsync(cand.streamUrl) }.getOrDefault(false)
+                val cDt = SystemClock.elapsedRealtime() - ct0
+                Log.i(TAG, "cand src=${cand.sourceName ?: cand.sourceId} q=$candScore ok=$ok ms=$cDt")
                 if (ok) {
                     val dt = SystemClock.elapsedRealtime() - t0
                     winner.complete(Win(cand, candScore, dt, candidates.size))
@@ -163,12 +167,15 @@ class NuvioLiveRace(
                         }
                         val ct = resp.header("Content-Type").orEmpty().lowercase()
                         if ("text/html" in ct) return@use false
-                        val src = resp.body?.source() ?: return@use ("mpegurl" in ct || "video/" in ct)
-                        val buf = ByteArray(512)
+                        if ("mpegurl" in ct || "video/" in ct || "mp2t" in ct) {
+                            return@use true
+                        }
+                        val src = resp.body?.source() ?: return@use false
+                        val buf = ByteArray(256)
                         val read = runCatching { src.read(buf, 0, buf.size) }.getOrDefault(-1)
                         if (read <= 0) return@use false
                         val head = String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\n', '\r')
-                        head.startsWith("#EXTM3U") || read >= 188 || ("mpegurl" in ct || "video/" in ct || "octet-stream" in ct)
+                        head.startsWith("#EXTM3U") || read >= 64
                     }
                     runCatching { call.cancel() }
                     if (cont.isActive) cont.resume(ok)
@@ -180,8 +187,8 @@ class NuvioLiveRace(
     companion object {
         private const val TAG = "ForkNuvioLiveRace"
         private const val MAX_CANDIDATES = 6
-        private const val HIGH_QUALITY_HEAD_START_MS = 180L
-        private const val RACE_TIMEOUT_MS = 2500L
+        private const val HIGH_QUALITY_HEAD_START_MS = 150L
+        private const val RACE_TIMEOUT_MS = 3800L
         private const val WINNER_TTL_MS = 5L * 60_000L
     }
 }
