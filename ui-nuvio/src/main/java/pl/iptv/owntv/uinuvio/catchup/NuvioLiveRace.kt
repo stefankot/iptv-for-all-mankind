@@ -7,19 +7,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import pl.iptv.owntv.ext.automation.ExtUiBenchBus
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
 import pl.iptv.owntv.uinuvio.engine.NuvioChannelNames
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
-import java.util.Collections
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 
 /**
  * Rownolegly wyscig zrodel Live TV: testuje warianty tego samego kanalu na roznych dostawcach
@@ -47,9 +51,9 @@ class NuvioLiveRace(
 
     private val probeClient by lazy {
         baseHttp.newBuilder()
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
-            .callTimeout(3500, TimeUnit.MILLISECONDS)
+            .connectTimeout(2000, TimeUnit.MILLISECONDS)
+            .readTimeout(2000, TimeUnit.MILLISECONDS)
+            .callTimeout(2400, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .build()
     }
@@ -84,7 +88,9 @@ class NuvioLiveRace(
             candidates.first().catchupDays,
             candidates.first().streamUrl,
         )
-        val win = raceCandidates(candidates, topScore, t0)
+        val win = withTimeoutOrNull(RACE_TIMEOUT_MS) {
+            raceCandidates(candidates, topScore, t0)
+        }
         if (win != null) {
             if (key.isNotEmpty()) {
                 winners[key] = CachedWin(win.channel, win.qualityScore, System.currentTimeMillis())
@@ -115,7 +121,6 @@ class NuvioLiveRace(
     ): Win? = coroutineScope {
         val winner = CompletableDeferred<Win?>()
         val remaining = AtomicInteger(candidates.size)
-        val activeCalls = Collections.synchronizedList(ArrayList<Call>(candidates.size))
 
         val jobs = candidates.map { cand ->
             launch(Dispatchers.IO) {
@@ -123,9 +128,7 @@ class NuvioLiveRace(
                 if (candScore < topScore - 500) {
                     delay(HIGH_QUALITY_HEAD_START_MS)
                 }
-                val ok = runCatching {
-                    probeLiveStream(cand.streamUrl, activeCalls)
-                }.getOrDefault(false)
+                val ok = runCatching { probeLiveStreamAsync(cand.streamUrl) }.getOrDefault(false)
                 if (ok) {
                     val dt = SystemClock.elapsedRealtime() - t0
                     winner.complete(Win(cand, candScore, dt, candidates.size))
@@ -135,37 +138,42 @@ class NuvioLiveRace(
             }
         }
 
-        val result = withTimeoutOrNull(RACE_TIMEOUT_MS) { winner.await() }
+        val result = winner.await()
         jobs.forEach { it.cancel() }
-        synchronized(activeCalls) {
-            activeCalls.forEach { runCatching { it.cancel() } }
-            activeCalls.clear()
-        }
         result
     }
 
-    private fun probeLiveStream(url: String, activeCalls: MutableList<Call>): Boolean {
+    private suspend fun probeLiveStreamAsync(url: String): Boolean {
         val trimmed = url.trim()
         if (!trimmed.startsWith("http", ignoreCase = true)) return false
         val req = Request.Builder().url(trimmed).build()
         val call = probeClient.newCall(req)
-        activeCalls.add(call)
-        return try {
-            call.execute().use { resp ->
-                if (!resp.isSuccessful) return false
-                val ct = resp.header("Content-Type").orEmpty().lowercase()
-                if ("text/html" in ct) return false
-                val src = resp.body?.source() ?: return false
-                src.request(1024L)
-                val buf = src.buffer.clone()
-                val size = buf.size
-                if (size <= 0L) return false
-                val head = buf.readUtf8(minOf(size, 512L)).trimStart('\uFEFF', ' ', '\n', '\r')
-                if (head.startsWith("#EXTM3U")) return true
-                size >= 188L
-            }
-        } finally {
-            runCatching { call.cancel() }
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(false)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val ok = response.use { resp ->
+                        if (!resp.isSuccessful) {
+                            Log.d(TAG, "probe reject status=${resp.code}")
+                            return@use false
+                        }
+                        val ct = resp.header("Content-Type").orEmpty().lowercase()
+                        if ("text/html" in ct) return@use false
+                        val src = resp.body?.source() ?: return@use ("mpegurl" in ct || "video/" in ct)
+                        val buf = ByteArray(512)
+                        val read = runCatching { src.read(buf, 0, buf.size) }.getOrDefault(-1)
+                        if (read <= 0) return@use false
+                        val head = String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\n', '\r')
+                        head.startsWith("#EXTM3U") || read >= 188 || ("mpegurl" in ct || "video/" in ct || "octet-stream" in ct)
+                    }
+                    runCatching { call.cancel() }
+                    if (cont.isActive) cont.resume(ok)
+                }
+            })
         }
     }
 
@@ -173,7 +181,7 @@ class NuvioLiveRace(
         private const val TAG = "ForkNuvioLiveRace"
         private const val MAX_CANDIDATES = 6
         private const val HIGH_QUALITY_HEAD_START_MS = 180L
-        private const val RACE_TIMEOUT_MS = 3200L
+        private const val RACE_TIMEOUT_MS = 2500L
         private const val WINNER_TTL_MS = 5L * 60_000L
     }
 }

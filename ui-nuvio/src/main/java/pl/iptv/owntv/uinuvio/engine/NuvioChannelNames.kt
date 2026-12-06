@@ -23,7 +23,7 @@ object NuvioChannelNames {
         RegexOption.IGNORE_CASE,
     )
     private val COUNTRY_HEAD = Regex(
-        """^\s*(?:\|\s*[A-Za-z]{2,3}(?:[\s\-–]+(?:$PACK))?\s*\||\[\s*[A-Za-z]{2,3}(?:[\s\-–]+(?:$PACK))?\s*]|\(\s*[A-Za-z]{2,3}\s*\)|(?:PL|UK|US|DE|FR|ES|IT|NL|BE|RU|UA|EU|INT|VIP|RAW|4K|8K|UHD|FHD|HD|HEVC|SD)(?:[\s\-–]+(?:$PACK))?\s*[:|\-–])\s*""",
+        """^\s*(?:\|\s*[A-Za-z]{2,3}(?:[\s\-–]+(?:$PACK))?\s*\||\[\s*[A-Za-z]{2,3}(?:[\s\-–]+(?:$PACK))?\s*]|\(\s*[A-Za-z]{2,3}\s*\)|(?:[A-Za-z]{2}|VIP|RAW|4K|8K|UHD|FHD|HD|HEVC|SD|EU|INT)(?:[\s\-–]+(?:$PACK))?\s*[:|]|(?:PL|UK|US|DE|FR|ES|IT|NL|BE|RU|UA|IN|CA|AU|TR|CZ|SK|EU|INT)(?:[\s\-–]+(?:$PACK))?\s*[-–]\s)\s*""",
         RegexOption.IGNORE_CASE,
     )
     private val INLINE_BRACKET_TAG = Regex(
@@ -122,10 +122,12 @@ object NuvioChannelNames {
         val letters = s.filter { it.isLetter() }
         if (letters.length < 4 || letters.any { it.isLowerCase() }) return s
         val words = s.split(' ')
-        if (words.count { w -> w.any { it.isLetter() } } <= 1) return s
+        if (words.count { w -> w.any { it.isLetter() } } <= 1 && letters.length <= 4) return s
         return words.joinToString(" ") { w ->
             val l = w.count { it.isLetter() }
-            if (l <= 3 || w.any { it.isDigit() } || w.none { it.lowercaseChar() in "aeiouyąęó" }) {
+            if (l <= 3 || (l == 4 && words.count { it.any { c -> c.isLetter() } } <= 1) ||
+                w.any { it.isDigit() } || w.none { it.lowercaseChar() in "aeiouyąęó" }
+            ) {
                 w
             } else {
                 w.lowercase(Locale.getDefault()).replaceFirstChar { it.titlecase(Locale.getDefault()) }
