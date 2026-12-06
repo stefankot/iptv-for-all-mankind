@@ -236,16 +236,31 @@ class LiveUnionFindMerger(
     }
 
     companion object {
-        private val COUNTRY_PREFIX_RX = Regex("""^(?:\[?(?:PL|UK|US|DE|FR|ES|IT|NL|VIP|EU|INT)\]?\s*[:|\-/]\s*)+""", RegexOption.IGNORE_CASE)
-        private val QUALITY_TAG_RX = Regex("""\b(?:4K|UHD|FHD|Full\s*HD|HD|SD|HQ|LQ|HEVC|H\.?265|H\.?264|50FPS|60FPS|25FPS|RAW|VIP|BACKUP|BK|MULTI|PL|ENG)\b""", RegexOption.IGNORE_CASE)
-        private val BRACKET_TAG_RX = Regex("""[\[(](?:4K|UHD|FHD|HD|SD|HEVC|VIP|BACKUP|LOW|50FPS|H265|PL)[\])]""", RegexOption.IGNORE_CASE)
+        private val PROVIDER_HEAD_RX = Regex(
+            """^\s*(?:(?:DINO|DREAM|STRONG|TREX|CLOUD|FLIXNEST|PLUS|GOLD|MEGA|ULTRA|VIP|PL|UK|US|DE|FR|EU|INT)(?:[\s\-–]+(?:IPTV|4K|8K|UHD|FHD|HD|VIP|RAW|PRO|PLUS|TV|PL))*\s*[:|·•]+\s*|[\p{L}\p{N}+._\-\s]{2,28}?[:|·•\-–]\s*(?=\|?[A-Za-z]{2,3}\s*[:|\-\]]))""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val COUNTRY_PREFIX_RX = Regex("""^(?:[\[|(]?(?:PL|UK|US|DE|FR|ES|IT|NL|VIP|EU|INT)(?:[\s\-]+(?:VIP|RAW|4K|FHD|HD))?[\]|)]?\s*[:|\-/·•]?\s*)+""", RegexOption.IGNORE_CASE)
+        private val QUALITY_TAG_RX = Regex("""\b(?:4K|8K|UHD|FHD|Full\s*HD|HD|SD|HQ|LQ|HEVC|H\.?265|H\.?264|50FPS|60FPS|25FPS|RAW|VIP|BACKUP|BK|MULTI|PL|ENG)\b""", RegexOption.IGNORE_CASE)
+        private val BRACKET_TAG_RX = Regex("""[\[(](?:4K|8K|UHD|FHD|HD|SD|HEVC|VIP|BACKUP|LOW|50FPS|H265|PL)[\])]""", RegexOption.IGNORE_CASE)
         private val PLUS_SHIFT_RX = Regex("""(\s*\+\s*[12])\b""")
         private val NON_ALNUM_RX = Regex("""[^\p{L}\p{N}+]+""")
 
+        private fun stripPrefix(rawName: String): String {
+            var s = rawName.trim()
+            repeat(4) {
+                val prev = s
+                s = PROVIDER_HEAD_RX.replace(s, "")
+                s = COUNTRY_PREFIX_RX.replace(s, "")
+                s = s.trimStart(' ', '|', ':', '-', '–', '·', '•', '/')
+                if (s == prev || s.isEmpty()) return@repeat
+            }
+            return s
+        }
+
         fun normalizeLiveKey(rawName: String, aliases: Map<String, String> = emptyMap()): String {
             val plusShift = PLUS_SHIFT_RX.find(rawName)?.groupValues?.getOrNull(1)?.replace(" ", "") ?: ""
-            var s = rawName.trim()
-            s = COUNTRY_PREFIX_RX.replace(s, "")
+            var s = stripPrefix(rawName)
             s = BRACKET_TAG_RX.replace(s, " ")
             s = QUALITY_TAG_RX.replace(s, " ")
             s = Normalizer.normalize(s, Normalizer.Form.NFKD)
@@ -263,17 +278,17 @@ class LiveUnionFindMerger(
 
         fun computeQualityScore(name: String, streamUrl: String, catchup: Boolean, catchupDays: Int): Int {
             var score = 0
-            val upper = name.uppercase()
+            val upper = stripPrefix(name).uppercase()
             score += when {
-                "4K" in upper || "UHD" in upper || "2160" in upper -> 400
-                "FHD" in upper || "1080" in upper || "RAW" in upper -> 300
-                "HD" in upper || "720" in upper -> 200
-                "SD" in upper || "LOW" in upper -> 100
-                else -> 150
+                "4K" in upper || "UHD" in upper || "2160" in upper -> 4000
+                "FHD" in upper || "FULL HD" in upper || "1080" in upper || "RAW" in upper -> 3000
+                "HD" in upper || "720" in upper -> 2000
+                "SD" in upper || "LOW" in upper -> 1000
+                else -> 1500
             }
             if ("HEVC" in upper || "H265" in upper || "H.265" in upper) score += 25
             if ("50FPS" in upper || "60FPS" in upper) score += 30
-            if ("BACKUP" in upper || "LOW" in upper) score -= 50
+            if ("BACKUP" in upper || "LOW" in upper) score -= 500
             if (catchup || catchupDays > 0) score += 40
             if (isHlsGd(streamUrl)) score += 60
             return score

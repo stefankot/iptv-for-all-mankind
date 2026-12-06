@@ -207,8 +207,10 @@ class NuvioEngineRepository(
         val idsPlaceholder = sourceIds.joinToString(",")
         val qNorm = query.trim().takeIf { it.isNotBlank() }?.let { nameKeyOf(it) }
 
-        val out = ArrayList<NuvioChannel>(limit)
-        val seenIds = HashSet<Long>(limit)
+        val shouldDedupe = onlyChannelIds.isNullOrEmpty() && tidy
+        val rawCap = if (shouldDedupe) (limit * 3).coerceAtMost(320) else limit
+        val out = ArrayList<NuvioChannel>(rawCap)
+        val seenIds = HashSet<Long>(rawCap)
         if (categoryId == null && onlyChannelIds.isNullOrEmpty() && qNorm == null && offset == 0) {
             val hlsIds = loadActiveSourcesMeta(sourceIds).filter(::isHlsGdSource).map { it.id }
             val hlsPrefCatIds = if (prefCountry.equals("ALL", ignoreCase = true)) {
@@ -224,7 +226,7 @@ class NuvioEngineRepository(
             }.filter { it !in disabledCats && it !in hlsPrefSet }
             db.useReaderConnection { conn ->
                 suspend fun fetchTier(whereClause: String, filterDisabledCats: Set<Long>) {
-                    if (out.size >= limit) return
+                    if (out.size >= rawCap) return
                     val sqlTier = buildString {
                         append(
                             """
@@ -240,7 +242,7 @@ class NuvioEngineRepository(
                         append(" ORDER BY t.catchup DESC, t.sortOrder ASC, t.name ASC LIMIT ?")
                     }
                     conn.usePrepared(sqlTier) { stmt ->
-                        stmt.bindLong(1, (limit - out.size).toLong())
+                        stmt.bindLong(1, (rawCap - out.size).toLong())
                         while (stmt.step()) {
                             val ch = mapChannelRow(stmt, srcNames)
                             channelRamMemo[ch.id] = ch
@@ -251,17 +253,19 @@ class NuvioEngineRepository(
                 if (hlsPrefCatIds.isNotEmpty()) {
                     fetchTier("t.categoryId IN (${hlsPrefCatIds.take(300).joinToString(",")})", emptySet())
                 }
-                if (out.size < limit && prefCatIds.isNotEmpty()) {
+                if (out.size < rawCap && prefCatIds.isNotEmpty()) {
                     fetchTier("t.categoryId IN (${prefCatIds.take(300).joinToString(",")})", emptySet())
                 }
-                if (!(onlyCountry && out.isNotEmpty()) && out.size < limit && hlsIds.isNotEmpty() && (!onlyCountry || prefCountry == "PL")) {
+                if (!(onlyCountry && out.isNotEmpty()) && out.size < rawCap && hlsIds.isNotEmpty() && (!onlyCountry || prefCountry == "PL")) {
                     fetchTier("t.sourceId IN (${hlsIds.joinToString(",")})", disabledCats)
                 }
             }
-            if (out.size >= limit || (onlyCountry && out.isNotEmpty())) return@withContext out
+            if (out.size >= rawCap || (onlyCountry && out.isNotEmpty())) {
+                return@withContext if (shouldDedupe) dedupeBestQuality(out).take(limit) else out.take(limit)
+            }
         }
 
-        val remainingLimit = (limit - out.size).coerceAtLeast(1)
+        val remainingLimit = (rawCap - out.size).coerceAtLeast(1)
         db.useReaderConnection { conn ->
             val sql = buildString {
                 append(
@@ -312,9 +316,93 @@ class NuvioEngineRepository(
             }
         }
         if (out.isEmpty() && qNorm != null && qNorm.length >= 2) {
-            return@withContext loadChannelsWindowLikeFallback(sourceIds, categoryId, qNorm, offset, limit)
+            val fallback = loadChannelsWindowLikeFallback(sourceIds, categoryId, qNorm, offset, rawCap)
+            return@withContext if (shouldDedupe) dedupeBestQuality(fallback).take(limit) else fallback.take(limit)
         }
-        out
+        if (shouldDedupe) dedupeBestQuality(out).take(limit) else out.take(limit)
+    }
+
+    private fun dedupeBestQuality(list: List<NuvioChannel>): List<NuvioChannel> {
+        if (list.size <= 1) return list
+        val byKey = LinkedHashMap<String, Int>(list.size)
+        val res = ArrayList<NuvioChannel>(list.size)
+        for (ch in list) {
+            val key = NuvioChannelNames.sameChannelKey(ch.name)
+            if (key.isEmpty()) {
+                res.add(ch)
+                continue
+            }
+            val existingIdx = byKey[key]
+            if (existingIdx == null) {
+                byKey[key] = res.size
+                res.add(ch)
+            } else {
+                val curBest = res[existingIdx]
+                val curScore = NuvioChannelNames.qualityScore(curBest.name, curBest.catchup, curBest.catchupDays, curBest.streamUrl)
+                val candScore = NuvioChannelNames.qualityScore(ch.name, ch.catchup, ch.catchupDays, ch.streamUrl)
+                if (candScore > curScore) {
+                    res[existingIdx] = ch
+                }
+            }
+        }
+        return res
+    }
+
+    /** Pobiera warianty tego samego kanalu z wielu zrodel (posortowane wg jakosci: 4K > FHD > HD > SD) do wyscigu zrodel. */
+    suspend fun loadLiveVariants(channel: NuvioChannel, maxVariants: Int = 6): List<NuvioChannel> = withContext(Dispatchers.IO) {
+        val targetKey = NuvioChannelNames.sameChannelKey(channel.name)
+        val resolved = ArrayList<NuvioChannel>(maxVariants * 2)
+        resolved.add(channel)
+
+        val chainIds = router.loadFailoverChain(channel.id)
+        for (id in chainIds) {
+            if (id != channel.id) {
+                getChannel(id)?.let { resolved.add(it) }
+            }
+        }
+
+        if (resolved.size < 2 && targetKey.isNotEmpty()) {
+            val activeIds = activeSources().map { it.id }
+            if (activeIds.isNotEmpty()) {
+                val cleanToken = NuvioChannelNames.clean(channel.name)
+                    .split(' ')
+                    .filter { it.length >= 3 }
+                    .maxByOrNull { it.length }
+                    ?.lowercase(Locale.ROOT)
+                    ?: NuvioChannelNames.clean(channel.name).lowercase(Locale.ROOT)
+                if (cleanToken.length >= 2) {
+                    val srcNames = loadSourceNames()
+                    val idsPlaceholder = activeIds.joinToString(",")
+                    db.useReaderConnection { conn ->
+                        conn.usePrepared(
+                            """
+                            SELECT t.id, t.sourceId, t.categoryId, t.name, t.logoUrl, t.streamUrl,
+                                   t.epgChannelId, t.number, t.catchup, t.catchupDays, t.catchupSource, t.catchupType,
+                                   c.name AS catName
+                            FROM channels t
+                            LEFT JOIN categories c ON c.id = t.categoryId
+                            WHERE t.sourceId IN ($idsPlaceholder) AND LOWER(t.name) LIKE ?
+                            LIMIT 48
+                            """.trimIndent(),
+                        ) { stmt ->
+                            stmt.bindText(1, "%$cleanToken%")
+                            while (stmt.step()) {
+                                val cand = mapChannelRow(stmt, srcNames)
+                                channelRamMemo[cand.id] = cand
+                                if (NuvioChannelNames.sameChannelKey(cand.name) == targetKey) {
+                                    resolved.add(cand)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        resolved
+            .distinctBy { it.streamUrl }
+            .sortedByDescending { NuvioChannelNames.qualityScore(it.name, it.catchup, it.catchupDays, it.streamUrl) }
+            .take(maxVariants)
     }
 
     private suspend fun loadChannelsWindowLikeFallback(
@@ -369,7 +457,11 @@ class NuvioEngineRepository(
     }
 
     suspend fun getChannel(channelId: Long): NuvioChannel? {
-        channelRamMemo[channelId]?.let { return it }
+        val cleanEnabled = stateStore.prefs.value.cleanChannelNames
+        channelRamMemo[channelId]?.let { cached ->
+            val expectedName = NuvioChannelNames.shown(cached.name, cleanEnabled)
+            if (cached.displayName == expectedName) return cached
+        }
         return withContext(Dispatchers.IO) {
             val entity = channelDao.getById(channelId) ?: return@withContext null
             val srcNames = loadSourceNames()

@@ -35,5 +35,17 @@ class LiveUnionFindMergerTest {
             LiveUnionFindMerger.computeQualityScore("TVN 4K", "https://hls.gd/x", true, 7) >
                 LiveUnionFindMerger.computeQualityScore("TVN SD BACKUP", "http://x/1.ts", false, 0),
         )
+        assertEquals(
+            LiveUnionFindMerger.normalizeLiveKey("DINO IPTV: |PL| TVN HD"),
+            LiveUnionFindMerger.normalizeLiveKey("Dream 4K · |PL| TVN 4K"),
+        )
+        assertTrue(
+            LiveUnionFindMerger.computeQualityScore("Dream 4K · |PL| TVN 4K", "http://a", false, 0) >
+                LiveUnionFindMerger.computeQualityScore("DINO IPTV: |PL| TVN HD", "http://b", false, 0),
+        )
+        assertTrue(
+            LiveUnionFindMerger.computeQualityScore("DINO IPTV: |PL| TVN HD", "http://b", false, 0) >
+                LiveUnionFindMerger.computeQualityScore("Dream 4K · |PL| TVN SD", "http://c", true, 7),
+        )
     }
 }

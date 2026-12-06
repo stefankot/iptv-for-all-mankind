@@ -34,6 +34,7 @@ import pl.iptv.owntv.uinuvio.catchup.NuvioArchiveOffer
 import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupDepth
 import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupUrls
 import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
+import pl.iptv.owntv.uinuvio.catchup.NuvioLiveRace
 import pl.iptv.owntv.uinuvio.catchup.NuvioProgrammeMetaResolver
 import pl.iptv.owntv.uinuvio.ds.NuvioIcon
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
@@ -76,6 +77,7 @@ fun NuvioIptvHost(
     val ramGuard: NuvioRamGuard = koinInject()
     val catchupDepth: NuvioCatchupDepth = koinInject()
     val airingRace: NuvioAiringRace = koinInject()
+    val liveRace: NuvioLiveRace = koinInject()
     val archiveOffer: NuvioArchiveOffer = koinInject()
     val coverResolver: NuvioCoverResolver = koinInject()
     val metaResolver: NuvioProgrammeMetaResolver = koinInject()
@@ -102,6 +104,7 @@ fun NuvioIptvHost(
     var detailTarget by remember { mutableStateOf<Pair<NuvioChannel, NuvioProgramme>?>(null) }
     var detailReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
     var activeReminder by remember { mutableStateOf<NuvioReminder?>(null) }
+    var liveLaunchJob by remember { mutableStateOf<Job?>(null) }
     var drawnReported by remember { mutableStateOf(false) }
 
     fun markDrawnOnce() {
@@ -115,21 +118,27 @@ fun NuvioIptvHost(
     fun launchLive(channel: NuvioChannel, zapList: List<NuvioChannel> = emptyList()) {
         bridge.stopPreview()
         archiveOffer.clear()
+        liveLaunchJob?.cancel()
         activeChannel = channel
         if (zapList.isNotEmpty()) activeChannelList = zapList
         activeArchiveProg = null
-        stateStore.recordRecent(
-            NuvioRecentEntry(
-                channelId = channel.id,
-                programmeTitle = null,
-                startMs = null,
-                stopMs = null,
-                watchedAtMs = System.currentTimeMillis(),
-                isArchive = false,
-            ),
-        )
-        bridge.playLive(channel.id, zapList.map { it.id })
         dest = NuvioDest.PLAYER
+        liveLaunchJob = scope.launch {
+            val win = runCatching { liveRace.pickFastestLive(channel) }.getOrNull()
+            val target = win?.channel ?: channel
+            activeChannel = target
+            stateStore.recordRecent(
+                NuvioRecentEntry(
+                    channelId = target.id,
+                    programmeTitle = null,
+                    startMs = null,
+                    stopMs = null,
+                    watchedAtMs = System.currentTimeMillis(),
+                    isArchive = false,
+                ),
+            )
+            bridge.playLive(target.id, zapList.map { it.id })
+        }
     }
 
     fun launchArchive(channel: NuvioChannel, programme: NuvioProgramme, resumeOffsetMs: Long = 0L) {
@@ -404,6 +413,7 @@ fun NuvioIptvHost(
                             catchupDepth = catchupDepth,
                             archiveOffer = archiveOffer,
                             onOpenProgrammeDetail = { dCh, dPr -> openProgramme(dCh, dPr, NuvioDest.PLAYER) },
+                            onPlaybackError = { errCh -> liveRace.invalidate(errCh) },
                             onPlayLive = { launchLive(it) },
                             onPlayArchive = { tch, tpr, off -> launchArchive(tch, tpr, off) },
                             onExitPlayer = { dest = NuvioDest.GUIDE },

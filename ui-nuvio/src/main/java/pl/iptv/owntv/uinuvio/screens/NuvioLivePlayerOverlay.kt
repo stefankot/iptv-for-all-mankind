@@ -109,6 +109,7 @@ fun NuvioLivePlayerOverlay(
     catchupDepth: NuvioCatchupDepth,
     archiveOffer: NuvioArchiveOffer,
     onOpenProgrammeDetail: (NuvioChannel, NuvioProgramme) -> Unit = { _, _ -> },
+    onPlaybackError: (NuvioChannel) -> Unit = {},
     onPlayLive: (NuvioChannel) -> Unit,
     onPlayArchive: (NuvioChannel, NuvioProgramme, Long) -> Unit,
     onExitPlayer: () -> Unit,
@@ -295,6 +296,7 @@ fun NuvioLivePlayerOverlay(
     LaunchedEffect(channel.id, snap.isPlaying, hasPlaybackError) {
         if (hasPlaybackError) {
             stateStore.markChannelUnavailable(channel.id)
+            onPlaybackError(channel)
             hudVisible = true
             return@LaunchedEffect
         }
