@@ -31,7 +31,7 @@ object NuvioShowIdentity {
     private val SEASON_WORD = Regex("""\b(?:sezon|season|seria|staffel)\s*(\d{1,2})\b""", RegexOption.IGNORE_CASE)
     private val BRACKET_NUMBER = Regex("""[(\[]\s*(\d{1,4})\s*[)\]]""")
     private val DISPLAY_SUFFIX = Regex(
-        """\s*(?:[\(\[]\s*\d{1,5}\s*[\)\]]|\bS\d{1,2}\s*[Ex]\s*\d{1,3}\b|(?:[-–,]?\s*(?:odc\.?|odcinek|ep\.?|cz\.?|część|czesc|sez\.?|sezon)\s*\d+(?:\s*/\s*\d+)?))\s*$""",
+        """\s*(?:[\(\[]\s*(?:(?:odc\.?|odcinek|ep\.?|cz\.?|część|czesc|sez\.?|sezon)\s*)?\d+(?:\s*/\s*\d+)?\s*[\)\]]|\bS\d{1,2}\s*[Ex]\s*\d{1,3}\b|(?:[-–,]?\s*(?:odc\.?|odcinek|ep\.?|cz\.?|część|czesc|sez\.?|sezon)\s*\d+(?:\s*/\s*\d+)?))\s*$""",
         RegexOption.IGNORE_CASE,
     )
     private val EP_LABEL_SE = Regex("""[Ss]\s*(\d{1,2})\s*[·\s]*[OoEe]\s*(\d{1,3})""")
