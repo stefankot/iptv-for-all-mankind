@@ -7,6 +7,7 @@ import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import androidx.room.useReaderConnection
+import androidx.room.useWriterConnection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,6 +75,29 @@ class ExtAutomationReceiver : BroadcastReceiver() {
                         )
                         runBenchP11(appCtx)
                     }
+                    "UI_GOTO" -> {
+                        val screen = intent.getStringExtra("screen")?.trim()?.uppercase().orEmpty()
+                        val query = intent.getStringExtra("query")?.trim().orEmpty()
+                        val channelId = intent.getLongExtra("channel_id", -1L)
+                        ExtUiBenchBus.dispatch(
+                            ExtUiBenchBus.UiCommand(
+                                type = "UI_GOTO",
+                                screen = screen,
+                                query = query,
+                                channelId = channelId,
+                            ),
+                        )
+                        writeReport(
+                            appCtx,
+                            "ext_ui_goto_report.txt",
+                            "STATUS=OK\nSCREEN=$screen\nCHANNEL_ID=$channelId\nQUERY=$query\n",
+                        )
+                    }
+                    "UI_BENCH_DUMP" -> {
+                        ExtUiBenchBus.dispatch(ExtUiBenchBus.UiCommand(type = "UI_BENCH_DUMP"))
+                        writeReport(appCtx, "ext_ui_bench_report.txt", ExtUiBenchBus.dumpSummary())
+                    }
+                    "MIGRATE_SOURCES" -> runMigrateSources(appCtx, intent)
                     else -> writeReport(appCtx, "ext_unknown_report.txt", "UNKNOWN_CMD=$cmd\nSTATUS=ERROR\n")
                 }
             } catch (t: Throwable) {
@@ -82,6 +106,120 @@ class ExtAutomationReceiver : BroadcastReceiver() {
                 writeReport(appCtx, "ext_${cmd.lowercase()}_error.txt", "CMD=$cmd\nSTATUS=ERROR\n$safeMsg\n")
             }
         }
+    }
+
+    private suspend fun runMigrateSources(ctx: Context, intent: Intent) {
+        val serverUrl = intent.getStringExtra("server_url")?.trim()?.trimEnd('/').orEmpty()
+        val loginPrefix = intent.getStringExtra("login_prefix")?.trim().orEmpty()
+        val password = intent.getStringExtra("password")?.trim().orEmpty()
+        val hlsGdUrl = intent.getStringExtra("hlsgd_url")?.trim().orEmpty()
+        val epgOvhUrl = intent.getStringExtra("epg_ovh_url")?.trim().orEmpty()
+        val oldHost = intent.getStringExtra("old_host")?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_REPLAY_HOST
+        val forceRefreshEpg = intent.getBooleanExtra("refresh_epg", false)
+
+        val koin = GlobalContext.get()
+        val db = koin.get<OwnTVDatabase>()
+        val sourceDao = koin.get<SourceDao>()
+        val syncManager = koin.get<SyncManager>()
+        val epgRepo = koin.get<EpgRepository>()
+        val epgStore = koin.get<EpgSourceStore>()
+        val ftsIndexer = koin.get<IncrementalEpgFtsIndexer>()
+        val liveMerger = koin.get<LiveUnionFindMerger>()
+
+        val sb = StringBuilder().appendLine("CMD=MIGRATE_SOURCES")
+        val xtreamSuffixes = setOf("trex", "strong", "dream", "dino", "cloud")
+        val allSources = sourceDao.getAllOnce()
+
+        if (serverUrl.isNotBlank() && password.isNotBlank()) {
+            for (src in allSources) {
+                val suffix = src.name.trim().lowercase()
+                if (src.type.name == "XTREAM" && suffix in xtreamSuffixes) {
+                    val newUser = if (loginPrefix.isNotBlank()) "$loginPrefix.$suffix" else (src.username ?: suffix)
+                    val oldBase = src.url.trimEnd('/')
+                    val oldCred = "/${src.username.orEmpty()}/${src.password.orEmpty()}/"
+                    val newCred = "/$newUser/$password/"
+                    val seedCred = "/$suffix/x/"
+                    val updated = src.copy(url = serverUrl, username = newUser, password = password)
+                    sourceDao.update(updated)
+                    db.useWriterConnection { conn ->
+                        val bases = listOf(oldBase, oldHost).distinct().filter { it.isNotBlank() && it != serverUrl }
+                        val creds = listOf(oldCred, seedCred).distinct().filter { it.length > 2 && it != newCred }
+                        listOf(
+                            "UPDATE channels SET streamUrl = REPLACE(streamUrl, ?, ?) WHERE sourceId = ?",
+                            "UPDATE movies SET streamUrl = REPLACE(streamUrl, ?, ?) WHERE sourceId = ?",
+                            "UPDATE episodes SET streamUrl = REPLACE(streamUrl, ?, ?) WHERE seriesId IN (SELECT id FROM series WHERE sourceId = ?)",
+                        ).forEach { sql ->
+                            for (b in bases) {
+                                conn.usePrepared(sql) { stmt ->
+                                    stmt.bindText(1, b)
+                                    stmt.bindText(2, serverUrl)
+                                    stmt.bindLong(3, src.id)
+                                    stmt.step()
+                                }
+                            }
+                            for (c in creds) {
+                                conn.usePrepared(sql) { stmt ->
+                                    stmt.bindText(1, c)
+                                    stmt.bindText(2, newCred)
+                                    stmt.bindLong(3, src.id)
+                                    stmt.step()
+                                }
+                            }
+                        }
+                    }
+                    sb.appendLine("MIGRATED_XTREAM=${src.name} id=${src.id}")
+                }
+            }
+        }
+
+        if (hlsGdUrl.isNotBlank()) {
+            val m3u = allSources.firstOrNull { it.name.equals("hls.gd", ignoreCase = true) || it.type.name == "M3U" }
+            if (m3u != null) {
+                val updated = m3u.copy(
+                    url = hlsGdUrl,
+                    epgUrl = epgOvhUrl.takeIf { it.isNotBlank() } ?: m3u.epgUrl,
+                )
+                sourceDao.update(updated)
+                val (res, _) = syncManager.sync(updated, onProgress = { _ -> })
+                sb.appendLine("SYNC_HLSGD id=${updated.id} res=${res::class.simpleName}")
+                runCatching { liveMerger.rebuildGroups() }
+                    .onSuccess { sb.appendLine("REBUILT_LIVE_GROUPS=${it.mergedGroups}") }
+            }
+        }
+
+        if (epgOvhUrl.isNotBlank()) {
+            val epgSources = epgStore.getAll()
+            val ovh = epgSources.firstOrNull { it.name.contains("EPG.OVH", ignoreCase = true) }
+            val updatedEpg = if (ovh != null) {
+                val next = ovh.copy(url = epgOvhUrl)
+                epgStore.update(next)
+                next
+            } else {
+                epgStore.ensure("EPG.OVH PLAR", epgOvhUrl)
+            }
+            var liveProgCount = 0L
+            val now = System.currentTimeMillis()
+            db.useReaderConnection { conn ->
+                conn.usePrepared("SELECT COUNT(*) FROM epg_programmes WHERE startMs > ? AND stopMs > ? AND startMs < ?") { stmt ->
+                    stmt.bindLong(1, now - 86_400_000L)
+                    stmt.bindLong(2, now - 3_600_000L)
+                    stmt.bindLong(3, now + 7_200_000L)
+                    if (stmt.step()) liveProgCount = stmt.getLong(0)
+                }
+            }
+            sb.appendLine("EPG_LIVE_WINDOW_BEFORE=$liveProgCount")
+            if (forceRefreshEpg || liveProgCount < 50L) {
+                val rows = runCatching { epgRepo.refreshUrl(updatedEpg.id, updatedEpg.url, updatedEpg.userAgent) }.getOrElse { -1 }
+                val delta = runCatching { ftsIndexer.indexDeltaForSource(updatedEpg.id) }.getOrNull()
+                sb.appendLine("EPG_REFRESHED written=$rows ftsAdded=${delta?.addedRows ?: 0}")
+            }
+        }
+
+        sb.appendLine("STATUS=DONE")
+        val redacted = KeystoreCredentialVault.redactSecrets(sb.toString())
+        Log.i(TAG, redacted)
+        writeReport(ctx, "ext_migrate_report.txt", redacted)
     }
 
     private suspend fun runSeedReplay(ctx: Context, host: String) {

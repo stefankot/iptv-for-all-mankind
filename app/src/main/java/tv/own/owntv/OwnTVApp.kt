@@ -129,7 +129,15 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         startKoin {
             androidLogger(if (BuildConfig.DEBUG) Level.ERROR else Level.NONE)
             androidContext(this@OwnTVApp)
-            modules(coreModule, appModule, databaseModule, dataModule, playerModule, pl.iptv.owntv.ext.di.extModule)
+            modules(
+                coreModule,
+                appModule,
+                databaseModule,
+                dataModule,
+                playerModule,
+                pl.iptv.owntv.ext.di.extModule,
+                pl.iptv.owntv.uinuvio.di.uiNuvioModule,
+            )
         }
         pl.iptv.owntv.ext.di.ExtBootstrap.install(GlobalContext.get()) {
             runCatching { SingletonImageLoader.get(this@OwnTVApp).memoryCache?.clear() }
@@ -254,6 +262,9 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
             runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
         }
         tv.own.owntv.core.ext.ExtHooks.epg.onTrimMemory(level)
+        runCatching {
+            GlobalContext.getOrNull()?.getOrNull<pl.iptv.owntv.uinuvio.engine.NuvioRamGuard>()?.onTrimMemory(level)
+        }
         // The engines judge the level themselves: UI_HIDDEN (every Home press) is not pressure for them,
         // and used to leave mpv on a trimmed cache for the rest of the session.
         runCatching { GlobalContext.getOrNull()?.getOrNull<tv.own.owntv.player.PlaybackEngines>()?.onTrimMemory(level) }

@@ -141,7 +141,14 @@ open class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // A picture-in-picture window only pauses the activity, so playback there never reaches this.
-        if (!isChangingConfigurations) visibility.activityStopped()
+        if (!isChangingConfigurations) {
+            visibility.activityStopped()
+            runCatching {
+                org.koin.core.context.GlobalContext.getOrNull()
+                    ?.getOrNull<pl.iptv.owntv.uinuvio.engine.NuvioRamGuard>()
+                    ?.onActivityStopped()
+            }
+        }
         handOff.onActivityStopped()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -471,43 +478,93 @@ open class MainActivity : ComponentActivity() {
                                 onAddProfile = { gateSession.startAddingProfile() },
                                 modifier = Modifier.fillMaxSize(),
                             )
-                            shellReady -> OwnTVShell(
-                                selectedSection = selectedSection,
-                                visibleSections = visibleSections,
-                                onSelectSection = viewModel::selectSection,
-                                themeMode = themeMode,
-                                uiZoomPercent = uiZoomPercent,
-                                onSetZoom = viewModel::setUiZoom,
-                                fontCustomization = fontCustomization,
-                                onSetFontCustomization = viewModel::setFontCustomization,
-                                avatarId = avatarId,
-                                onSetAvatar = viewModel::setAvatar,
-                                avatarPath = avatarPath,
-                                onSetCustomAvatar = { file -> viewModel.setCustomAvatar(file) },
-                                onClearCustomAvatar = viewModel::clearCustomAvatar,
-                                profileName = profileName,
-                                sourceSummary = sourceSummary,
-                                playlists = playlists,
-                                activePlaylistId = activePlaylistId,
-                                onSelectPlaylist = viewModel::setActivePlaylist,
-                                weatherInfo = weather,
-                                weatherFahrenheit = weatherFahrenheit,
-                                activeProfileId = activeProfileId,
-                                pendingDeepLink = pendingDeepLink,
-                                onDeepLinkConsumed = { pendingDeepLink = null },
-                                isOffline = !isOnline,
-                                onExitApp = { finish() },
-                                onStartupSettled = { startupSettled = true },
-                                onSwitchProfile = {
-                                    // Stop playback and return to the "Who's watching?" gate — no app restart.
-                                    tv.own.owntv.features.profiles.stopPlaybackForProfileGate(shellViewModel, engines)
-                                    // Force the gate open even with a single unpinned profile (cold-start gate would
-                                    // skip it). requestSwitchProfile() clears the active profile
-                                    // authentication and raises the request.
-                                    gateSession.requestSwitchProfile()
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            shellReady -> {
+                                val nuvioStateStore = org.koin.compose.koinInject<pl.iptv.owntv.uinuvio.engine.NuvioStateStore>()
+                                val nuvioPrefs by nuvioStateStore.prefs.collectAsStateWithLifecycle()
+                                val nuvioRepo = org.koin.compose.koinInject<pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository>()
+                                val nuvioRamGuard = org.koin.compose.koinInject<pl.iptv.owntv.uinuvio.engine.NuvioRamGuard>()
+                                var classicOverride by remember { mutableStateOf(false) }
+
+                                if (nuvioPrefs.nuvioUiEnabled && !classicOverride) {
+                                    val liveVm: tv.own.owntv.features.live.LiveViewModel = org.koin.androidx.compose.koinViewModel()
+                                    val bridge = tv.own.owntv.features.nuvio.rememberAppNuvioPlaybackBridge(
+                                        liveVm = liveVm,
+                                        repo = nuvioRepo,
+                                        ramGuard = nuvioRamGuard,
+                                        onOpenClassicSources = {
+                                            viewModel.selectSection(tv.own.owntv.core.nav.MainSection.SETTINGS)
+                                            classicOverride = true
+                                        },
+                                        onOpenClassicSettings = {
+                                            viewModel.selectSection(tv.own.owntv.core.nav.MainSection.SETTINGS)
+                                            classicOverride = true
+                                        },
+                                        onSwitchToClassicUi = {
+                                            nuvioStateStore.updatePrefs { it.copy(nuvioUiEnabled = false) }
+                                            classicOverride = true
+                                        },
+                                    )
+                                    pl.iptv.owntv.uinuvio.screens.NuvioIptvHost(
+                                        bridge = bridge,
+                                        onExitApp = { finish() },
+                                        onReportFullyDrawn = {
+                                            runCatching { reportFullyDrawn() }
+                                            startupSettled = true
+                                        },
+                                        onOpenClassicSources = {
+                                            viewModel.selectSection(tv.own.owntv.core.nav.MainSection.SETTINGS)
+                                            classicOverride = true
+                                        },
+                                        onOpenClassicSettings = {
+                                            viewModel.selectSection(tv.own.owntv.core.nav.MainSection.SETTINGS)
+                                            classicOverride = true
+                                        },
+                                        onSwitchToClassicUi = {
+                                            nuvioStateStore.updatePrefs { it.copy(nuvioUiEnabled = false) }
+                                            classicOverride = true
+                                        },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    OwnTVShell(
+                                        selectedSection = selectedSection,
+                                        visibleSections = visibleSections,
+                                        onSelectSection = viewModel::selectSection,
+                                        themeMode = themeMode,
+                                        uiZoomPercent = uiZoomPercent,
+                                        onSetZoom = viewModel::setUiZoom,
+                                        fontCustomization = fontCustomization,
+                                        onSetFontCustomization = viewModel::setFontCustomization,
+                                        avatarId = avatarId,
+                                        onSetAvatar = viewModel::setAvatar,
+                                        avatarPath = avatarPath,
+                                        onSetCustomAvatar = { file -> viewModel.setCustomAvatar(file) },
+                                        onClearCustomAvatar = viewModel::clearCustomAvatar,
+                                        profileName = profileName,
+                                        sourceSummary = sourceSummary,
+                                        playlists = playlists,
+                                        activePlaylistId = activePlaylistId,
+                                        onSelectPlaylist = viewModel::setActivePlaylist,
+                                        weatherInfo = weather,
+                                        weatherFahrenheit = weatherFahrenheit,
+                                        activeProfileId = activeProfileId,
+                                        pendingDeepLink = pendingDeepLink,
+                                        onDeepLinkConsumed = { pendingDeepLink = null },
+                                        isOffline = !isOnline,
+                                        onExitApp = { finish() },
+                                        onStartupSettled = { startupSettled = true },
+                                        onSwitchProfile = {
+                                            // Stop playback and return to the "Who's watching?" gate — no app restart.
+                                            tv.own.owntv.features.profiles.stopPlaybackForProfileGate(shellViewModel, engines)
+                                            // Force the gate open even with a single unpinned profile (cold-start gate would
+                                            // skip it). requestSwitchProfile() clears the active profile
+                                            // authentication and raises the request.
+                                            gateSession.requestSwitchProfile()
+                                        },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
                             // No unexpected combination of asynchronous state may fall through to
                             // the shell. The known loading/onboarding/gate cases are above; a blank
                             // frame is safer than rendering protected content if a new state is added.

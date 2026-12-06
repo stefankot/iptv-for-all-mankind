@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nuvio_nav_guide">Przewodnik</string>
+    <string name="nuvio_nav_discover">Odkrywaj</string>
+    <string name="nuvio_nav_search">Szukaj</string>
+    <string name="nuvio_nav_recents">Ostatnie</string>
+    <string name="nuvio_nav_settings">Ustawienia</string>
+    <string name="nuvio_nav_sources">Źródła</string>
+
+    <string name="nuvio_day_today">Dziś</string>
+    <string name="nuvio_day_yesterday">Wczoraj</string>
+    <string name="nuvio_day_tomorrow">Jutro</string>
+
+    <string name="nuvio_filter_all">Wszystkie</string>
+    <string name="nuvio_filter_fav">Ulubione</string>
+    <string name="nuvio_filter_continue">Oglądaj dalej</string>
+    <string name="nuvio_filter_groups">Filtry grup</string>
+    <string name="nuvio_filter_groups_count">Filtry (%1$d)</string>
+
+    <string name="nuvio_status_live">Na żywo</string>
+    <string name="nuvio_status_archive">Archiwum</string>
+    <string name="nuvio_status_delay">Opóźnienie</string>
+    <string name="nuvio_status_soon">Wkrótce</string>
+    <string name="nuvio_status_new">Nowy</string>
+    <string name="nuvio_status_new_ep">Nowy odcinek</string>
+    <string name="nuvio_status_resume">Wznów</string>
+    <string name="nuvio_status_unavailable">Niedostępny</string>
+    <string name="nuvio_status_still_live">nadal na żywo</string>
+
+    <string name="nuvio_rail_loading">Wczytuję programy…</string>
+    <string name="nuvio_rail_empty">Brak pasujących programów w tej sekcji</string>
+    <string name="nuvio_rail_no_guide">Te kanały nie mają jeszcze programu EPG</string>
+    <string name="nuvio_guide_loading">Wczytuję program…</string>
+    <string name="nuvio_guide_empty">Brak programu TV</string>
+    <string name="nuvio_channels_empty">Brak kanałów. Dodaj listę M3U lub konto Xtream w źródłach.</string>
+    <string name="nuvio_add_source">Dodaj źródło</string>
+
+    <string name="nuvio_catchup_left_hours">Znika za %1$d h</string>
+    <string name="nuvio_catchup_not_yet">Ten program zacznie się %1$s</string>
+    <string name="nuvio_catchup_no_archive">Ten program nie jest dostępny w archiwum kanału</string>
+    <string name="nuvio_catchup_searching">Szukam działającej emisji (%1$d)…</string>
+    <string name="nuvio_catchup_archive_days">Archiwum %1$d dni</string>
+
+    <string name="nuvio_adskip_title">Pomijaj reklamy</string>
+    <string name="nuvio_adskip_sub">Archiwum z %1$s</string>
+    <string name="nuvio_adskip_ok">OK</string>
+    <string name="nuvio_adskip_done">Program leci teraz z archiwum — reklamy możesz przewijać</string>
+
+    <string name="nuvio_endcard_next_ep">Następny odcinek za %1$d s</string>
+    <string name="nuvio_endcard_next_prog">Dalej na %1$s za %2$d s</string>
+    <string name="nuvio_endcard_play">Odtwórz</string>
+
+    <string name="nuvio_player_prev_ch">Poprz: %1$s</string>
+    <string name="nuvio_player_restart">Od początku</string>
+    <string name="nuvio_player_pause">Pauza</string>
+    <string name="nuvio_player_play">Odtwórz</string>
+    <string name="nuvio_player_back_live">Na żywo</string>
+    <string name="nuvio_player_fav">Ulubione</string>
+    <string name="nuvio_player_info">Informacje</string>
+    <string name="nuvio_player_more">Więcej</string>
+    <string name="nuvio_player_mylist_add">Moja Lista</string>
+    <string name="nuvio_player_mylist_added">Na Mojej Liście</string>
+    <string name="nuvio_player_watch_vod">Obejrzyj teraz w VOD</string>
+    <string name="nuvio_player_row_episodes">Poprzednie odcinki</string>
+    <string name="nuvio_player_row_category">Z archiwum · %1$s</string>
+    <string name="nuvio_player_on_next">Następny program</string>
+    <string name="nuvio_player_details_upcoming">Najbliższe emisje</string>
+    <string name="nuvio_player_details_info">Informacje o kanale</string>
+    <string name="nuvio_player_error_title">Błąd odtwarzania</string>
+    <string name="nuvio_player_retry">Ponów</string>
+    <string name="nuvio_err_channel">Kanał chwilowo niedostępny</string>
+    <string name="nuvio_err_lost_connection">Utracono połączenie ze strumieniem</string>
+    <string name="nuvio_err_stream_link">Nieprawidłowy lub wygasły link strumienia</string>
+    <string name="nuvio_err_not_streaming">Kanał nie nadaje w tym momencie</string>
+    <string name="nuvio_err_audio_no_video">Strumień zawiera wyłącznie dźwięk (brak obrazu)</string>
+    <string name="nuvio_err_file_corrupt">Uszkodzony strumień lub nieobsługiwany kodek</string>
+    <string name="nuvio_err_decoder_busy">Dekoder wideo jest zajęty</string>
+    <string name="nuvio_err_unknown">Błąd sieci lub odtwarzacza</string>
+
+    <string name="nuvio_remote_title">Skróty pilota (Live TV)</string>
+    <string name="nuvio_remote_ok">OK (krótkie): otwórz kanał / pokaż pasek</string>
+    <string name="nuvio_remote_long_ok">OK (przytrzymaj): opcje kanału i ramówka</string>
+    <string name="nuvio_remote_up_down">▲ / ▼: szybkie przełączanie kanałów</string>
+    <string name="nuvio_remote_left_right">◄ / ►: przewijanie archiwum lub opóźnienia</string>
+    <string name="nuvio_remote_info">INFO: szczegóły programu (przytrzymaj: ta legenda)</string>
+    <string name="nuvio_remote_colors">Czerwony/Zielony/Żółty/Niebieski: Napisy · Audio · Opcje · Odcinki</string>
+    <string name="nuvio_remote_back">Wstecz: wznów pauzę lub zamknij panel</string>
+
+    <string name="nuvio_options_title">Opcje: %1$s</string>
+    <string name="nuvio_options_fav_add">Dodaj kanał do ulubionych</string>
+    <string name="nuvio_options_fav_remove">Usuń kanał z ulubionych</string>
+    <string name="nuvio_options_schedule">Pełna ramówka i archiwum</string>
+    <string name="nuvio_options_schedule_sub">Oglądaj minione audycje z catch-up</string>
+    <string name="nuvio_options_epg_pick">Dopasuj przewodnik EPG</string>
+    <string name="nuvio_options_epg_auto">Automatyczny</string>
+    <string name="nuvio_options_hide_ch">Ukryj ten kanał</string>
+    <string name="nuvio_options_unhide_all">Pokaż wszystkie ukryte kanały (%1$d)</string>
+
+    <string name="nuvio_filters_title">Filtry grup playlisty</string>
+    <string name="nuvio_filters_sub">Wyłączone grupy nie obciążają list ani wyszukiwarki</string>
+    <string name="nuvio_filters_reset">Pokaż wszystkie grupy</string>
+
+    <string name="nuvio_prog_title">Szczegóły programu</string>
+    <string name="nuvio_prog_mylist_add">Dodaj do Mojej Listy</string>
+    <string name="nuvio_prog_mylist_remove">Usuń z Mojej Listy</string>
+    <string name="nuvio_prog_airings">Dostępne emisje (Live i Archiwum)</string>
+    <string name="nuvio_prog_no_airings">Brak dostępnych emisji w oknie EPG</string>
+
+    <string name="nuvio_search_hint">Wpisz tytuł programu lub nazwę kanału</string>
+    <string name="nuvio_search_channels">Kanały (%1$d)</string>
+    <string name="nuvio_search_programmes">Programy EPG (%1$d)</string>
+    <string name="nuvio_search_recent">Ostatnio szukane</string>
+    <string name="nuvio_search_clear">Wyczyść</string>
+    <string name="nuvio_search_space">Spacja</string>
+    <string name="nuvio_search_digits">123</string>
+    <string name="nuvio_search_letters">ABC</string>
+
+    <string name="nuvio_discover_fav">Ulubione</string>
+    <string name="nuvio_discover_foryou">Dla ciebie</string>
+    <string name="nuvio_discover_live">Teraz na żywo</string>
+    <string name="nuvio_discover_archive">Dostępne w archiwum</string>
+    <string name="nuvio_discover_resume">Wznów oglądanie</string>
+    <string name="nuvio_discover_mylist">Moja Lista</string>
+
+    <string name="nuvio_recents_channels">Ostatnio oglądane kanały</string>
+    <string name="nuvio_recents_archive">Niedokończone z archiwum</string>
+    <string name="nuvio_recents_mylist">Moja Lista programów</string>
+    <string name="nuvio_recents_empty">Historia oglądania jest jeszcze pusta</string>
+
+    <string name="nuvio_settings_title">Ustawienia Live TV i :ext</string>
+    <string name="nuvio_settings_sec_ux">Interfejs i dostępność</string>
+    <string name="nuvio_settings_sec_engine">Silnik :ext i pamięć</string>
+    <string name="nuvio_settings_sec_tools">Narzędzia i źródła</string>
+    <string name="nuvio_settings_preview">Podgląd wideo w przewodniku (640×360)</string>
+    <string name="nuvio_settings_preview_sub">Jeden dekoder — zwalniany przed pełnym ekranem</string>
+    <string name="nuvio_settings_reduced_motion">Ogranicz ruch (bez auto-odtwarzania podglądu)</string>
+    <string name="nuvio_settings_high_contrast">Wysoki kontrast 7:1 (żółty fokus)</string>
+    <string name="nuvio_settings_hide_sports">Ukryj wyniki sportowe (tryb anty-spoilerowy)</string>
+    <string name="nuvio_settings_guest_mode">Tryb gościa (pauza historii oglądania)</string>
+    <string name="nuvio_settings_start_on">Uruchamiaj aplikację na: %1$s</string>
+    <string name="nuvio_settings_tidy">Tidy View (łączenie duplikatów kanałów)</string>
+    <string name="nuvio_settings_open_sources">Zarządzaj źródłami M3U / Xtream / QR</string>
+    <string name="nuvio_settings_open_classic">Przełącz na klasyczny interfejs OwnTV</string>
+    <string name="nuvio_settings_open_classic_settings">Pełne ustawienia systemowe OwnTV</string>
+    <string name="nuvio_settings_ram_line">RAM: %1$s · %2$d / %3$d MB wolne · PSI: %4$s</string>
+    <string name="nuvio_settings_db_line">Baza: %1$.1f MB (WAL %2$.1f MB) · FTS4 EPG: %3$d wierszy</string>
+    <string name="nuvio_settings_groups_line">Grupy Tidy View: %1$d kanałów · %2$d VOD</string>
+    <string name="nuvio_settings_rebuild_merge">Przebuduj grupy Tidy View</string>
+    <string name="nuvio_settings_working">Przetwarzam…</string>
+
+    <string name="nuvio_a11y_subtitles">S</string>
+    <string name="nuvio_a11y_ad">AD</string>
+    <string name="nuvio_a11y_sl">SL</string>
+    <string name="nuvio_sports_hidden_score">Wynik ukryty (tryb anty-spoilerowy)</string>
+</resources>

@@ -1,0 +1,363 @@
+package tv.own.owntv.features.nuvio
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
+import pl.iptv.owntv.uinuvio.engine.NuvioErrorKind
+import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
+import pl.iptv.owntv.uinuvio.engine.NuvioPlayerSnapshot
+import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
+import pl.iptv.owntv.uinuvio.engine.NuvioRamGuard
+import pl.iptv.owntv.uinuvio.engine.NuvioTrackOption
+import tv.own.owntv.core.database.entity.EpgProgrammeEntity
+import tv.own.owntv.features.live.LiveViewModel
+import tv.own.owntv.player.ExoPreviewSurface
+import tv.own.owntv.player.MpvPlaybackEngine
+import tv.own.owntv.player.MpvVideoSurface
+import tv.own.owntv.player.PlaybackEngine
+import tv.own.owntv.player.PlaybackFailure
+
+/**
+ * Mostek laczacy czysty interfejs `:ui-nuvio` z [LiveViewModel], [OwnTVPlayer] i [LivePreviewEngine].
+ * Zapewnia scisla zasade 1 dekodera (zwalnia podglad Exo przed pelnym ekranem i na onStop).
+ */
+@Composable
+fun rememberAppNuvioPlaybackBridge(
+    liveVm: LiveViewModel,
+    repo: NuvioEngineRepository,
+    ramGuard: NuvioRamGuard,
+    onOpenClassicSources: () -> Unit,
+    onOpenClassicSettings: () -> Unit,
+    onSwitchToClassicUi: () -> Unit,
+): NuvioPlaybackBridge {
+    val scope = rememberCoroutineScope()
+    val bridge = remember(liveVm, repo, ramGuard) {
+        AppNuvioPlaybackBridge(
+            liveVm = liveVm,
+            repo = repo,
+            ramGuard = ramGuard,
+            scope = scope,
+            onClassicSources = onOpenClassicSources,
+            onClassicSettings = onOpenClassicSettings,
+            onClassicUi = onSwitchToClassicUi,
+        )
+    }
+
+    val liveOnExo by liveVm.liveOnExo.collectAsStateWithLifecycle()
+    val previewCh by liveVm.previewChannel.collectAsStateWithLifecycle()
+    val catchupActive by liveVm.catchupActive.collectAsStateWithLifecycle()
+    val timeshiftSec by liveVm.timeshiftOffsetSec.collectAsStateWithLifecycle()
+    val canRewind by liveVm.canRewindLive.collectAsStateWithLifecycle()
+    val prevTarget by liveVm.previousChannelTarget.collectAsStateWithLifecycle()
+
+    val exoPlaying by liveVm.previewEngine.isPlaying.collectAsStateWithLifecycle()
+    val exoBuffering by liveVm.previewEngine.buffering.collectAsStateWithLifecycle()
+    val exoError by liveVm.previewEngine.error.collectAsStateWithLifecycle()
+
+    val mpvPlaying by liveVm.player.isPlaying.collectAsStateWithLifecycle()
+    val mpvBuffering by liveVm.player.buffering.collectAsStateWithLifecycle()
+    val mpvError by liveVm.player.error.collectAsStateWithLifecycle()
+    val mpvPos by liveVm.player.position.collectAsStateWithLifecycle()
+    val mpvDur by liveVm.player.duration.collectAsStateWithLifecycle()
+
+    var archiveTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(liveVm.player) {
+        liveVm.player.archiveEnded.collect { archiveTick++ }
+    }
+
+    LaunchedEffect(
+        liveOnExo,
+        previewCh?.id,
+        liveVm.playingChannel?.id,
+        catchupActive,
+        timeshiftSec,
+        canRewind,
+        prevTarget?.id,
+        exoPlaying,
+        exoBuffering,
+        exoError,
+        mpvPlaying,
+        mpvBuffering,
+        mpvError,
+        mpvPos,
+        mpvDur,
+        archiveTick,
+    ) {
+        val activePlaying = if (liveOnExo) exoPlaying else mpvPlaying
+        val activeBuffering = if (liveOnExo) exoBuffering else mpvBuffering
+        val activeErr = if (liveOnExo) exoError else mpvError
+        val curCh = liveVm.playingChannel?.id ?: previewCh?.id
+        bridge.updateSnapshot(
+            NuvioPlayerSnapshot(
+                isPlaying = activePlaying,
+                isPaused = !activePlaying && !activeBuffering && activeErr == null && curCh != null,
+                isBuffering = activeBuffering,
+                isLiveOnExo = liveOnExo,
+                isCatchupActive = catchupActive,
+                timeshiftOffsetSec = timeshiftSec,
+                positionMs = mpvPos,
+                durationMs = mpvDur,
+                currentChannelId = curCh,
+                previousChannelId = prevTarget?.id,
+                currentProgrammeStartMs = liveVm.currentCatchupProgrammeStartMs(),
+                errorKind = mapFailure(activeErr),
+                errorText = null,
+                archiveEndedTick = archiveTick,
+                previewChannelId = previewCh?.id,
+                canRewindLive = canRewind,
+            ),
+        )
+    }
+
+    return bridge
+}
+
+private class AppNuvioPlaybackBridge(
+    private val liveVm: LiveViewModel,
+    private val repo: NuvioEngineRepository,
+    private val ramGuard: NuvioRamGuard,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val onClassicSources: () -> Unit,
+    private val onClassicSettings: () -> Unit,
+    private val onClassicUi: () -> Unit,
+) : NuvioPlaybackBridge {
+
+    private val _snapshot = MutableStateFlow(NuvioPlayerSnapshot())
+    override val snapshot: StateFlow<NuvioPlayerSnapshot> = _snapshot.asStateFlow()
+    override val favoriteChannelIds: StateFlow<Set<Long>> = liveVm.favoriteIds
+
+    @Volatile
+    private var fullscreenActive = false
+
+    init {
+        ramGuard.onStopPreview = {
+            fullscreenActive = false
+            liveVm.stopPreview()
+            liveVm.player.stop()
+        }
+    }
+
+    fun updateSnapshot(next: NuvioPlayerSnapshot) {
+        _snapshot.value = next
+    }
+
+    private fun activeEngine(): PlaybackEngine =
+        if (liveVm.liveOnExo.value) liveVm.previewEngine else MpvPlaybackEngine(liveVm.player)
+
+    override fun playLive(channelId: Long, zapChannelIds: List<Long>) {
+        if (!fullscreenActive) {
+            liveVm.stopPreview()
+        }
+        fullscreenActive = true
+        scope.launch {
+            val zapEntities = if (zapChannelIds.isEmpty()) {
+                emptyList()
+            } else {
+                withContext(Dispatchers.IO) {
+                    zapChannelIds.take(120).mapNotNull { repo.getChannelEntity(it) }
+                }
+            }
+            liveVm.ensurePlayingByIdAsync(channelId, zapEntities)
+        }
+    }
+
+    override fun playCatchup(
+        channelId: Long,
+        programme: NuvioProgramme,
+        resolvedArchiveUrl: String?,
+        startOffsetMs: Long,
+    ) {
+        if (!fullscreenActive) {
+            liveVm.stopPreview()
+        }
+        fullscreenActive = true
+        scope.launch {
+            val chEntity = withContext(Dispatchers.IO) { repo.getChannelEntity(channelId) } ?: return@launch
+            val epgEntity = EpgProgrammeEntity(
+                id = programme.id,
+                sourceId = programme.sourceId,
+                epgChannelId = programme.epgChannelId,
+                startMs = programme.startMs,
+                stopMs = programme.stopMs,
+                title = programme.title,
+                description = programme.description,
+            )
+            liveVm.playCatchupProgramme(chEntity, epgEntity)
+            if (startOffsetMs > 0L) {
+                withTimeoutOrNull(12_000L) {
+                    liveVm.player.isPlaying.first { it }
+                }?.let {
+                    liveVm.player.seekTo(startOffsetMs)
+                }
+            }
+        }
+    }
+
+    override fun playTimeshiftAt(channelId: Long, offsetSec: Int) {
+        if (!fullscreenActive) {
+            liveVm.stopPreview()
+        }
+        fullscreenActive = true
+        scope.launch {
+            val chEntity = withContext(Dispatchers.IO) { repo.getChannelEntity(channelId) } ?: return@launch
+            liveVm.playCatchupAt(chEntity, offsetSec)
+        }
+    }
+
+    override fun scrubLive(deltaSec: Int) = liveVm.scrubLive(deltaSec)
+
+    override fun goToLive() = liveVm.goToLive()
+
+    override fun togglePlayPause() = activeEngine().togglePlayPause()
+
+    override fun resumeIfPaused() {
+        val engine = activeEngine()
+        if (!engine.isPlaying.value && !engine.buffering.value) {
+            engine.togglePlayPause()
+        }
+    }
+
+    override fun seekToMs(positionMs: Long) {
+        liveVm.player.seekTo(positionMs)
+    }
+
+    override fun seekBy(deltaMs: Long) {
+        activeEngine().seekBy(deltaMs)
+    }
+
+    override fun stopAll() {
+        fullscreenActive = false
+        liveVm.stopPreview()
+        liveVm.clearLiveOnExo()
+        liveVm.player.stop()
+    }
+
+    override fun exitPlayer() {
+        fullscreenActive = false
+        liveVm.onFullscreenExited()
+        liveVm.player.stop()
+        liveVm.stopPreview()
+    }
+
+    override fun startPreview(channelId: Long) {
+        if (fullscreenActive) return
+        scope.launch {
+            val entity = withContext(Dispatchers.IO) { repo.getChannelEntity(channelId) } ?: return@launch
+            liveVm.playPreview(entity)
+        }
+    }
+
+    override fun stopPreview() {
+        // Nie zabijaj wideo po promocji do pelnego ekranu — LiveViewModel.stopPreview() wola live.stop() na obu silnikach.
+        if (fullscreenActive) return
+        liveVm.stopPreview()
+    }
+
+    override fun zap(delta: Int) = liveVm.zap(delta)
+
+    override fun switchToPreviousChannel() = liveVm.previousChannel()
+
+    override fun toggleFavorite(channelId: Long) {
+        scope.launch {
+            val entity = withContext(Dispatchers.IO) { repo.getChannelEntity(channelId) } ?: return@launch
+            liveVm.toggleFavorite(entity)
+        }
+    }
+
+    override fun openAudioTrackDialog() = Unit
+
+    override fun openSubtitleTrackDialog() = Unit
+
+    override fun audioTracks(): List<NuvioTrackOption> =
+        activeEngine().audioTracks().map { NuvioTrackOption(it.mpvId, it.label, it.selected) }
+
+    override fun subtitleTracks(): List<NuvioTrackOption> =
+        activeEngine().textTracks().map { NuvioTrackOption(it.mpvId, it.label, it.selected) }
+
+    override fun selectAudioTrack(id: Int) = activeEngine().selectAudio(id)
+
+    override fun selectSubtitleTrack(id: Int?) {
+        val engine = activeEngine()
+        if (id == null) engine.disableSubtitles() else engine.selectSubtitle(id)
+    }
+
+    override fun openClassicSources() {
+        fullscreenActive = false
+        liveVm.stopPreview()
+        liveVm.player.stop()
+        onClassicSources()
+    }
+
+    override fun openClassicSettings() {
+        fullscreenActive = false
+        liveVm.stopPreview()
+        liveVm.player.stop()
+        onClassicSettings()
+    }
+
+    override fun switchToClassicUi() {
+        fullscreenActive = false
+        liveVm.stopPreview()
+        liveVm.player.stop()
+        onClassicUi()
+    }
+
+    @Composable
+    override fun PlayerSurface(modifier: Modifier) {
+        val liveOnExo by liveVm.liveOnExo.collectAsStateWithLifecycle()
+        if (liveOnExo) {
+            ExoPreviewSurface(
+                engine = liveVm.previewEngine,
+                modifier = modifier,
+                keepAwake = true,
+                autoFrameRate = true,
+                useTextureView = false,
+            )
+        } else {
+            MpvVideoSurface(
+                player = liveVm.player,
+                modifier = modifier,
+            )
+        }
+    }
+
+    @Composable
+    override fun PreviewSurface(modifier: Modifier) {
+        ExoPreviewSurface(
+            engine = liveVm.previewEngine,
+            modifier = modifier,
+            keepAwake = false,
+            autoFrameRate = false,
+            useTextureView = false,
+        )
+    }
+}
+
+private fun mapFailure(failure: PlaybackFailure?): NuvioErrorKind = when (failure) {
+    null -> NuvioErrorKind.NONE
+    is PlaybackFailure.Channel -> NuvioErrorKind.CHANNEL
+    is PlaybackFailure.LostConnection, is PlaybackFailure.NoInternet -> NuvioErrorKind.LOST_CONNECTION
+    is PlaybackFailure.StreamLink, is PlaybackFailure.StreamUnavailable -> NuvioErrorKind.STREAM_LINK
+    is PlaybackFailure.NotStreaming -> NuvioErrorKind.NOT_STREAMING
+    is PlaybackFailure.AudioNoVideo -> NuvioErrorKind.AUDIO_NO_VIDEO
+    is PlaybackFailure.FileCorrupt, is PlaybackFailure.BothEnginesExoFirst, is PlaybackFailure.BothEnginesMpvFirst -> NuvioErrorKind.FILE_CORRUPT
+    is PlaybackFailure.DecoderBusy, is PlaybackFailure.DecoderExhausted -> NuvioErrorKind.DECODER_BUSY
+    else -> NuvioErrorKind.UNKNOWN
+}
