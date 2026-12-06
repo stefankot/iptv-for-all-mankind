@@ -103,6 +103,7 @@ fun NuvioIptvHost(
     var activeArchiveProg by remember { mutableStateOf<NuvioProgramme?>(null) }
     var detailTarget by remember { mutableStateOf<Pair<NuvioChannel, NuvioProgramme>?>(null) }
     var detailReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
+    var playerReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
     var activeReminder by remember { mutableStateOf<NuvioReminder?>(null) }
     var liveLaunchJob by remember { mutableStateOf<Job?>(null) }
     var drawnReported by remember { mutableStateOf(false) }
@@ -116,6 +117,9 @@ fun NuvioIptvHost(
     }
 
     fun launchLive(channel: NuvioChannel, zapList: List<NuvioChannel> = emptyList()) {
+        if (dest != NuvioDest.PLAYER) {
+            playerReturnDest = if (dest == NuvioDest.PROGRAMME) detailReturnDest else dest
+        }
         bridge.stopPreview()
         archiveOffer.clear()
         liveLaunchJob?.cancel()
@@ -142,6 +146,9 @@ fun NuvioIptvHost(
     }
 
     fun launchArchive(channel: NuvioChannel, programme: NuvioProgramme, resumeOffsetMs: Long = 0L) {
+        if (dest != NuvioDest.PLAYER) {
+            playerReturnDest = if (dest == NuvioDest.PROGRAMME) detailReturnDest else dest
+        }
         bridge.stopPreview()
         archiveOffer.clear()
         scope.launch {
@@ -416,7 +423,7 @@ fun NuvioIptvHost(
                             onPlaybackError = { errCh -> liveRace.invalidate(errCh) },
                             onPlayLive = { launchLive(it) },
                             onPlayArchive = { tch, tpr, off -> launchArchive(tch, tpr, off) },
-                            onExitPlayer = { dest = NuvioDest.GUIDE },
+                            onExitPlayer = { dest = playerReturnDest },
                         )
                     }
                 }

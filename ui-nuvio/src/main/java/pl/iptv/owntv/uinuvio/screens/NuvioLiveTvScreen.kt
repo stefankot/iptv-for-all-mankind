@@ -195,10 +195,12 @@ fun NuvioLiveTvScreen(
     val countryButtonFocus = remember { FocusRequester() }
     val initialChannelFocus = remember { FocusRequester() }
     val rowGuideRequesters = remember { HashMap<Long, FocusRequester>() }
+    val channelCellRequesters = remember { HashMap<Long, FocusRequester>() }
     val railRequesters = remember { HashMap<String, FocusRequester>() }
     var wasDayPickerOpen by remember { mutableStateOf(false) }
     var wasFiltersOpen by remember { mutableStateOf(false) }
     var wasCountryOpen by remember { mutableStateOf(false) }
+    var lastOptionsChannelId by remember { mutableStateOf<Long?>(null) }
     var pendingReturnRailKey by remember { mutableStateOf<String?>(null) }
     var initialFocused by remember { mutableStateOf(false) }
     var nowMsTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -295,6 +297,18 @@ fun NuvioLiveTvScreen(
             wasCountryOpen = false
             delay(40L)
             runCatching { countryButtonFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(optionsChannel) {
+        val ch = optionsChannel
+        if (ch != null) {
+            lastOptionsChannelId = ch.id
+        } else if (lastOptionsChannelId != null) {
+            val id = lastOptionsChannelId!!
+            lastOptionsChannelId = null
+            delay(40L)
+            val fr = if (id == channels.firstOrNull()?.id) initialChannelFocus else channelCellRequesters[id]
+            runCatching { fr?.requestFocus() }
         }
     }
 
@@ -1097,6 +1111,9 @@ fun NuvioLiveTvScreen(
                         val guideFr = remember(ch.id) {
                             rowGuideRequesters.getOrPut(ch.id) { FocusRequester() }
                         }
+                        val cellFr = remember(ch.id) {
+                            channelCellRequesters.getOrPut(ch.id) { FocusRequester() }
+                        }
 
                         Row(
                             Modifier
@@ -1122,7 +1139,7 @@ fun NuvioLiveTvScreen(
                             EpgChannelCell(
                                 channel = ch,
                                 unavailable = unavail,
-                                focusRequester = if (rowIndex == 0) initialChannelFocus else null,
+                                focusRequester = if (rowIndex == 0) initialChannelFocus else cellFr,
                                 onFocus = {
                                     gridFocused = true
                                     selectedChannel = ch

@@ -81,6 +81,7 @@ fun NuvioDiscoverScreen(
     var archiveTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var followedTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var resumeTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
+    var menuTile by remember { mutableStateOf<NuvioTile?>(null) }
     val resolvedCovers = remember { mutableStateMapOf<String, String>() }
     val firstFocus = remember { FocusRequester() }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -197,10 +198,32 @@ fun NuvioDiscoverScreen(
         }
     }
 
+    fun playTile(t: NuvioTile) {
+        val pr = t.programme
+        val now = System.currentTimeMillis()
+        when {
+            pr == null -> onPlayLive(t.channel)
+            t.mark == NuvioTileMark.RESUME -> {
+                val res = stateStore.resumeFor(t.channel.id, pr.startMs)
+                val offset = ((res?.positionMs ?: pr.startMs) - pr.startMs - 10_000L).coerceAtLeast(0L)
+                if (pr.isLiveAt(now)) onPlayLive(t.channel)
+                else onPlayArchive(t.channel, pr, offset)
+            }
+            pr.isLiveAt(now) -> onPlayLive(t.channel)
+            pr.isPastAt(now) && t.channel.catchup -> onPlayArchive(t.channel, pr, 0L)
+            else -> onOpenProgramme(t.channel, pr)
+        }
+    }
+
+    fun openDetailOrPlay(t: NuvioTile) {
+        val pr = t.programme
+        if (pr != null) onOpenProgramme(t.channel, pr) else onPlayLive(t.channel)
+    }
+
+    Box(Modifier.fillMaxSize().background(p.bg)) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(p.bg)
             .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space24),
         verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
     ) {
@@ -241,14 +264,8 @@ fun NuvioDiscoverScreen(
                             tiles = resumeTiles,
                             resolvedCovers = resolvedCovers,
                             timeFmt = timeFmt,
-                            onTileClick = { t ->
-                                val pr = t.programme ?: return@DiscoverShelf
-                                val res = stateStore.resumeFor(t.channel.id, pr.startMs)
-                                val offset = ((res?.positionMs ?: pr.startMs) - pr.startMs - 10_000L).coerceAtLeast(0L)
-                                if (pr.isLiveAt(System.currentTimeMillis())) onPlayLive(t.channel)
-                                else onPlayArchive(t.channel, pr, offset)
-                            },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { openDetailOrPlay(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
@@ -259,12 +276,8 @@ fun NuvioDiscoverScreen(
                             tiles = newEpsTiles,
                             resolvedCovers = resolvedCovers,
                             timeFmt = timeFmt,
-                            onTileClick = { t ->
-                                val pr = t.programme ?: return@DiscoverShelf
-                                if (pr.isLiveAt(System.currentTimeMillis())) onPlayLive(t.channel)
-                                else onPlayArchive(t.channel, pr, 0L)
-                            },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { openDetailOrPlay(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
@@ -275,8 +288,8 @@ fun NuvioDiscoverScreen(
                             tiles = favTiles,
                             resolvedCovers = resolvedCovers,
                             timeFmt = timeFmt,
-                            onTileClick = { onPlayLive(it.channel) },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { openDetailOrPlay(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
@@ -287,8 +300,8 @@ fun NuvioDiscoverScreen(
                             tiles = liveTiles,
                             resolvedCovers = resolvedCovers,
                             timeFmt = timeFmt,
-                            onTileClick = { onPlayLive(it.channel) },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { openDetailOrPlay(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
@@ -299,12 +312,8 @@ fun NuvioDiscoverScreen(
                             tiles = eveningTiles,
                             resolvedCovers = resolvedCovers,
                             timeFmt = timeFmt,
-                            onTileClick = { t ->
-                                val pr = t.programme ?: return@DiscoverShelf
-                                if (pr.isLiveAt(System.currentTimeMillis())) onPlayLive(t.channel)
-                                else onOpenProgramme(t.channel, pr)
-                            },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { openDetailOrPlay(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
@@ -315,8 +324,8 @@ fun NuvioDiscoverScreen(
                             tiles = archiveTiles,
                             resolvedCovers = resolvedCovers,
                             timeFmt = timeFmt,
-                            onTileClick = { t -> t.programme?.let { onPlayArchive(t.channel, it, 0L) } },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { openDetailOrPlay(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
@@ -327,21 +336,27 @@ fun NuvioDiscoverScreen(
                             tiles = followedTiles,
                             resolvedCovers = resolvedCovers,
                             timeFmt = timeFmt,
-                            onTileClick = { t ->
-                                val pr = t.programme ?: return@DiscoverShelf
-                                val now = System.currentTimeMillis()
-                                when {
-                                    pr.isLiveAt(now) -> onPlayLive(t.channel)
-                                    pr.isPastAt(now) && t.channel.catchup -> onPlayArchive(t.channel, pr, 0L)
-                                    else -> onOpenProgramme(t.channel, pr)
-                                }
-                            },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { openDetailOrPlay(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
             }
         }
+    }
+    menuTile?.let { tile ->
+        NuvioTileActionPanel(
+            tile = tile,
+            isFavoriteChannel = tile.channel.id in favoriteIds,
+            onPlay = { playTile(tile) },
+            onOpenDetail = tile.programme?.let { pr -> { onOpenProgramme(tile.channel, pr) } },
+            onToggleFavoriteChannel = {
+                stateStore.toggleFavorite(tile.channel.id)
+                menuTile = null
+            },
+            onDismiss = { menuTile = null },
+        )
+    }
     }
 }
 

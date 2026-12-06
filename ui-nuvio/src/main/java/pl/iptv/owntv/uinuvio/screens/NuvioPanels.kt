@@ -672,3 +672,72 @@ fun NuvioCountryPanel(
         }
     }
 }
+
+@Composable
+fun NuvioTileActionPanel(
+    tile: pl.iptv.owntv.uinuvio.engine.NuvioTile,
+    isFavoriteChannel: Boolean,
+    onPlay: () -> Unit,
+    onOpenDetail: (() -> Unit)?,
+    onToggleFavoriteChannel: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = NuvioColor
+    BackHandler(onBack = onDismiss)
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(50L)
+        runCatching { firstFocus.requestFocus() }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(p.scrim)
+            .nuvioPanelTrap(),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        NuvioPanelOverlay(
+            title = tile.programme?.title ?: tile.channel.displayName,
+            modifier = Modifier.fillMaxHeight(),
+            width = NuvioSize.PanelW,
+        ) {
+            NuvioText(
+                text = tile.channel.displayName,
+                variant = NuvioTextVariant.BodySmall,
+                tone = NuvioTone.Secondary,
+            )
+            NuvioListRow(
+                label = if (tile.mark == pl.iptv.owntv.uinuvio.engine.NuvioTileMark.RESUME) {
+                    "Wznów oglądanie"
+                } else if (tile.mark == pl.iptv.owntv.uinuvio.engine.NuvioTileMark.ARCHIVE) {
+                    "Odtwórz z archiwum"
+                } else {
+                    stringResource(R.string.nuvio_action_watch_live)
+                },
+                icon = "play",
+                focusRequester = firstFocus,
+                onClick = { onDismiss(); onPlay() },
+            )
+            if (onOpenDetail != null) {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_player_detail),
+                    icon = "info",
+                    onClick = { onDismiss(); onOpenDetail() },
+                )
+            }
+            NuvioListRow(
+                label = stringResource(
+                    if (isFavoriteChannel) R.string.nuvio_action_fav_remove else R.string.nuvio_action_fav_add,
+                ),
+                icon = "heart",
+                onClick = onToggleFavoriteChannel,
+            )
+            Spacer(Modifier.weight(1f))
+            NuvioListRow(
+                label = stringResource(R.string.nuvio_action_close),
+                icon = "close",
+                onClick = onDismiss,
+            )
+        }
+    }
+}

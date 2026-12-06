@@ -87,11 +87,12 @@ fun Modifier.nuvioOk(
                 }
                 KeyEventType.KeyUp -> {
                     val elapsed = if (downAt > 0L) SystemClock.uptimeMillis() - downAt else 0L
-                    val wasLong = longFired || (onLongClick != null && elapsed >= NuvioMotion.LongPress)
+                    val alreadyFired = longFired
+                    val wasLong = alreadyFired || (onLongClick != null && elapsed >= NuvioMotion.LongPress)
                     downAt = 0L
                     longFired = false
                     if (wasLong) {
-                        if (!longFired) Unit
+                        if (!alreadyFired) onLongClick?.invoke()
                     } else {
                         onClick?.invoke()
                     }

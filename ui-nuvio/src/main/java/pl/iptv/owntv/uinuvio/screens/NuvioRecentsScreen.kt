@@ -63,6 +63,7 @@ fun NuvioRecentsScreen(
     var loading by remember { mutableStateOf(true) }
     var recentTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var resumeTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
+    var menuTile by remember { mutableStateOf<NuvioTile?>(null) }
     val firstFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -105,10 +106,24 @@ fun NuvioRecentsScreen(
         runCatching { firstFocus.requestFocus() }
     }
 
+    fun playTile(t: NuvioTile) {
+        val pr = t.programme
+        when {
+            pr != null && t.mark == NuvioTileMark.RESUME -> {
+                val res = stateStore.resumeFor(t.channel.id, pr.startMs)
+                val offset = ((res?.positionMs ?: pr.startMs) - pr.startMs - 10_000L).coerceAtLeast(0L)
+                if (pr.isLiveAt(System.currentTimeMillis())) onPlayLive(t.channel)
+                else onPlayArchive(t.channel, pr, offset)
+            }
+            t.mark == NuvioTileMark.ARCHIVE && pr != null && t.channel.catchup -> onPlayArchive(t.channel, pr, 0L)
+            else -> onPlayLive(t.channel)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(p.bg)) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(p.bg)
             .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space24),
         verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
     ) {
@@ -148,14 +163,8 @@ fun NuvioRecentsScreen(
                         RecentsShelf(
                             title = stringResource(R.string.nuvio_recents_archive),
                             tiles = resumeTiles,
-                            onTileClick = { t ->
-                                val pr = t.programme ?: return@RecentsShelf
-                                val res = stateStore.resumeFor(t.channel.id, pr.startMs)
-                                val offset = ((res?.positionMs ?: pr.startMs) - pr.startMs - 10_000L).coerceAtLeast(0L)
-                                if (pr.isLiveAt(System.currentTimeMillis())) onPlayLive(t.channel)
-                                else onPlayArchive(t.channel, pr, offset)
-                            },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { playTile(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
@@ -164,20 +173,27 @@ fun NuvioRecentsScreen(
                         RecentsShelf(
                             title = stringResource(R.string.nuvio_recents_channels),
                             tiles = recentTiles,
-                            onTileClick = { t ->
-                                val pr = t.programme
-                                if (t.mark == NuvioTileMark.ARCHIVE && pr != null && t.channel.catchup) {
-                                    onPlayArchive(t.channel, pr, 0L)
-                                } else {
-                                    onPlayLive(t.channel)
-                                }
-                            },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                            onTileClick = { playTile(it) },
+                            onTileLongClick = { menuTile = it },
                         )
                     }
                 }
             }
         }
+    }
+    menuTile?.let { tile ->
+        NuvioTileActionPanel(
+            tile = tile,
+            isFavoriteChannel = tile.channel.id in stateStore.favorites.value,
+            onPlay = { playTile(tile) },
+            onOpenDetail = tile.programme?.let { pr -> { onOpenProgramme(tile.channel, pr) } },
+            onToggleFavoriteChannel = {
+                stateStore.toggleFavorite(tile.channel.id)
+                menuTile = null
+            },
+            onDismiss = { menuTile = null },
+        )
+    }
     }
 }
 

@@ -659,11 +659,16 @@ fun NuvioLivePlayerOverlay(
                             return@onPreviewKeyEvent true
                         }
                     }
-                    if (!hudVisible && (ev.key == Key.DirectionCenter || ev.key == Key.Enter)) {
+                    if (noOverlayOpen && !hudVisible && (ev.key == Key.DirectionCenter || ev.key == Key.Enter)) {
                         hudVisible = true
                         hudLevel = 0
                         return@onPreviewKeyEvent true
                     }
+                }
+                if (noOverlayOpen && !hudVisible && ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter)
+                ) {
+                    return@onPreviewKeyEvent true
                 }
                 false
             },
@@ -1010,7 +1015,7 @@ fun NuvioLivePlayerOverlay(
                     }
 
                     // Poziom 1 (LiveRow): Nastepny program + inne odcinki tego samego programu (fallback: archiwum kategorii)
-                    if (hudLevel >= 1) {
+                    if (hudLevel == 1) {
                         NuvioDivider()
                         val rowTitle = if (shownProgramme?.episodeLabel != null || liveRowTiles.any { it.series }) {
                             stringResource(R.string.nuvio_player_row_episodes)
