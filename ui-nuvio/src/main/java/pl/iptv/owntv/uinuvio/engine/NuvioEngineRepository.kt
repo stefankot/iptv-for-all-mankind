@@ -22,6 +22,7 @@ import tv.own.owntv.core.epg.displayLogoUrl
 import tv.own.owntv.core.settings.SettingsRepository
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Cienki adapter pomiedzy ekranami `:ui-nuvio` a silnikiem `:owntv-core` + `:ext`.
@@ -44,10 +45,12 @@ class NuvioEngineRepository(
 ) {
     private val channelRamMemo = ConcurrentHashMap<Long, NuvioChannel>()
     private val sourceNamesMemo = ConcurrentHashMap<Long, String>()
-    private val epgNameToId = ConcurrentHashMap<String, String>()
+    private val epgNameToIds = ConcurrentHashMap<String, MutableList<String>>()
+    private val activeProgEpgIdsLower = ConcurrentHashMap.newKeySet<String>()
     private val epgIdRawByLower = ConcurrentHashMap<String, String>()
     private val channelResolvedEpgId = ConcurrentHashMap<Long, String>()
     private val epgLookupMutex = Mutex()
+    private val matchLogCount = AtomicInteger(0)
     @Volatile
     private var epgLookupLoaded = false
 
@@ -55,7 +58,8 @@ class NuvioEngineRepository(
         ramGuard.onReleaseTvBuffers = {
             channelRamMemo.clear()
             sourceNamesMemo.clear()
-            epgNameToId.clear()
+            epgNameToIds.clear()
+            activeProgEpgIdsLower.clear()
             epgIdRawByLower.clear()
             channelResolvedEpgId.clear()
             epgLookupLoaded = false
@@ -308,6 +312,16 @@ class NuvioEngineRepository(
     ): List<NuvioChannel> {
         val srcNames = loadSourceNames()
         val idsPlaceholder = sourceIds.joinToString(",")
+        val scopedWhere = if (categoryId == null) {
+            val hlsIds = loadActiveSourcesMeta(sourceIds).filter(::isHlsGdSource).map { it.id }
+            val plCatIds = loadPolishCategoryIds(sourceIds)
+            val parts = ArrayList<String>(2)
+            if (hlsIds.isNotEmpty()) parts.add("t.sourceId IN (${hlsIds.joinToString(",")})")
+            if (plCatIds.isNotEmpty()) parts.add("t.categoryId IN (${plCatIds.take(300).joinToString(",")})")
+            if (parts.isNotEmpty()) "(${parts.joinToString(" OR ")})" else "t.sourceId IN ($idsPlaceholder)"
+        } else {
+            "t.sourceId IN ($idsPlaceholder)"
+        }
         val out = ArrayList<NuvioChannel>(limit)
         db.useReaderConnection { conn ->
             val sql = buildString {
@@ -318,7 +332,7 @@ class NuvioEngineRepository(
                            c.name AS catName
                     FROM channels t
                     LEFT JOIN categories c ON c.id = t.categoryId
-                    WHERE t.sourceId IN ($idsPlaceholder)
+                    WHERE $scopedWhere
                     """.trimIndent(),
                 )
                 if (categoryId != null) append(" AND t.categoryId = ?")
@@ -355,36 +369,71 @@ class NuvioEngineRepository(
         channelDao.getById(channelId)
     }
 
+    private fun registerEpgKey(key: String, rawId: String) {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return
+        fun addToBucket(bucketKey: String) {
+            if (bucketKey.isEmpty()) return
+            val list = epgNameToIds.getOrPut(bucketKey) { ArrayList(4) }
+            val lowerNew = rawId.lowercase(Locale.ROOT)
+            if (list.any { it.equals(lowerNew, ignoreCase = true) } || list.size >= 6) return
+            if (lowerNew.endsWith(".pl")) {
+                val firstNonPl = list.indexOfFirst { !it.lowercase(Locale.ROOT).endsWith(".pl") }
+                if (firstNonPl >= 0) list.add(firstNonPl, rawId) else list.add(rawId)
+            } else {
+                list.add(rawId)
+            }
+        }
+        addToBucket(cleanKey)
+        val compact = cleanKey.replace(" ", "")
+        if (compact != cleanKey) addToBucket(compact)
+    }
+
     private suspend fun ensureEpgLookupLoaded() {
         if (epgLookupLoaded) return
         epgLookupMutex.withLock {
             if (epgLookupLoaded) return
             db.useReaderConnection { conn ->
-                conn.usePrepared("SELECT normName, displayName, epgChannelId FROM epg_channels") { stmt ->
+                conn.usePrepared("SELECT DISTINCT epgChannelId FROM epg_programmes") { stmt ->
+                    while (stmt.step()) {
+                        val rawId = stmt.getText(0).trim()
+                        if (rawId.isEmpty()) continue
+                        val lower = rawId.lowercase(Locale.ROOT)
+                        activeProgEpgIdsLower.add(lower)
+                        epgIdRawByLower.putIfAbsent(lower, rawId)
+                        registerEpgKey(EpgMatcher.normalizeForEpg(lower), rawId)
+                    }
+                }
+                conn.usePrepared("SELECT normName, displayName, epgChannelId, normId FROM epg_channels") { stmt ->
                     while (stmt.step()) {
                         val rawId = stmt.getText(2).trim()
                         if (rawId.isEmpty()) continue
                         val epgIdLower = rawId.lowercase(Locale.ROOT)
+                        if (activeProgEpgIdsLower.isNotEmpty() && epgIdLower !in activeProgEpgIdsLower) continue
                         epgIdRawByLower.putIfAbsent(epgIdLower, rawId)
                         val norm = if (!stmt.isNull(0)) stmt.getText(0).trim() else ""
                         val disp = if (!stmt.isNull(1)) stmt.getText(1).trim() else ""
-                        val keys = ArrayList<String>(2)
-                        val primaryKey = norm.ifEmpty {
-                            if (disp.isNotEmpty()) EpgMatcher.normalizeForEpg(disp) else ""
+                        val normId = if (!stmt.isNull(3)) stmt.getText(3).trim() else ""
+                        if (norm.isNotEmpty()) {
+                            registerEpgKey(norm, rawId)
+                        } else if (disp.isNotEmpty()) {
+                            registerEpgKey(EpgMatcher.normalizeForEpg(disp), rawId)
                         }
-                        if (primaryKey.isNotEmpty()) keys.add(primaryKey)
-                        val idNorm = EpgMatcher.normalizeForEpg(epgIdLower)
-                        if (idNorm.isNotEmpty()) keys.add(idNorm)
-                        for (k in keys) {
-                            epgNameToId.putIfAbsent(k, rawId)
-                            val compact = k.replace(" ", "")
-                            if (compact.isNotEmpty()) {
-                                epgNameToId.putIfAbsent(compact, rawId)
-                            }
+                        if (normId.isNotEmpty()) {
+                            registerEpgKey(normId, rawId)
                         }
+                        registerEpgKey(EpgMatcher.normalizeForEpg(epgIdLower), rawId)
                     }
                 }
             }
+            Log.i(
+                TAG,
+                "EPG_LOOKUP activeProgIds=${activeProgEpgIdsLower.size} nameKeys=${epgNameToIds.size} samplePl=${
+                    activeProgEpgIdsLower.filter {
+                        it.endsWith(".pl") || it.contains("tvp") || it.contains("ulica") || it.contains("polsat")
+                    }.take(6)
+                }",
+            )
             epgLookupLoaded = true
         }
     }
@@ -421,21 +470,33 @@ class NuvioEngineRepository(
                 .distinctBy { it.startMs to it.title }
         }
 
-        val candidates = ArrayList<String>(2)
-        val seenLower = HashSet<String>(4)
+        val candidates = ArrayList<String>(6)
+        val seenLower = HashSet<String>(8)
         fun addCandidate(raw: String?) {
             val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
             val lower = trimmed.lowercase(Locale.ROOT)
-            if (seenLower.add(lower)) {
+            if (candidates.size < 6 && seenLower.add(lower)) {
                 candidates.add(epgIdRawByLower[lower] ?: trimmed)
             }
         }
-        addCandidate(stateStore.effectiveEpgId(channel))
+        val ownRaw = stateStore.effectiveEpgId(channel)?.trim()?.takeIf { it.isNotEmpty() }
+        val ownLower = ownRaw?.lowercase(Locale.ROOT)
+        if (ownLower != null && ownLower in activeProgEpgIdsLower) {
+            addCandidate(ownRaw)
+        }
         val nameNorm = EpgMatcher.normalizeForEpg(channel.name)
         if (nameNorm.isNotEmpty()) {
-            addCandidate(epgNameToId[nameNorm] ?: epgNameToId[nameNorm.replace(" ", "")])
+            val allNormHits = buildList {
+                epgNameToIds[nameNorm]?.let { addAll(it) }
+                val compact = nameNorm.replace(" ", "")
+                if (compact != nameNorm) epgNameToIds[compact]?.let { addAll(it) }
+            }
+            allNormHits.sortedBy { if (it.lowercase(Locale.ROOT).endsWith(".pl")) 0 else 1 }
+                .forEach { addCandidate(it) }
         }
+        addCandidate(ownRaw)
 
+        var matchedRows: List<EpgProgrammeEntity> = emptyList()
         for (cand in candidates) {
             val candLower = cand.lowercase(Locale.ROOT)
             val rows = guideCache.cachedGuideRow(rawEntity.copy(epgChannelId = candLower), candLower, fromMs, toMs, withDescription) {
@@ -443,11 +504,16 @@ class NuvioEngineRepository(
             }
             if (rows.isNotEmpty()) {
                 channelResolvedEpgId[channel.id] = cand
-                return@withContext rows.map { it.toNuvioProgramme(channel.categoryName, hideSports) }
-                    .distinctBy { it.startMs to it.title }
+                matchedRows = rows
+                break
             }
         }
-        emptyList()
+        if (matchLogCount.getAndIncrement() < 8) {
+            Log.i(TAG, "EPG_MATCH ch='${channel.displayName}' own='${channel.epgChannelId}' norm='$nameNorm' cands=${candidates.take(4)} hits=${matchedRows.size}")
+        }
+        if (matchedRows.isEmpty()) return@withContext emptyList()
+        matchedRows.map { it.toNuvioProgramme(channel.categoryName, hideSports) }
+            .distinctBy { it.startMs to it.title }
     }
 
     suspend fun loadCatchupChannelsWithEpg(

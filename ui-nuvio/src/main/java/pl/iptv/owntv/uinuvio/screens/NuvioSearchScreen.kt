@@ -28,9 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import pl.iptv.owntv.ext.automation.ExtUiBenchBus
 import pl.iptv.owntv.uinuvio.R
 import pl.iptv.owntv.uinuvio.ds.NuvioButton
@@ -109,20 +109,24 @@ fun NuvioSearchScreen(
         val t0 = SystemClock.elapsedRealtime()
         val nowMs = System.currentTimeMillis()
         val sources = repo.activeSources().map { it.id }
-        val (chs, prs) = coroutineScope {
-            val chDef = async { repo.loadChannelsWindow(sources, query = q, limit = 24) }
-            val prDef = async {
-                repo.searchProgrammesFts(
+        var chs: List<pl.iptv.owntv.uinuvio.engine.NuvioChannel> = emptyList()
+        var prs: List<Pair<pl.iptv.owntv.uinuvio.engine.NuvioChannel, pl.iptv.owntv.uinuvio.engine.NuvioProgramme>> = emptyList()
+        coroutineScope {
+            launch {
+                prs = repo.searchProgrammesFts(
                     query = q,
                     fromMs = nowMs - 14L * 86_400_000L,
                     toMs = nowMs + 3L * 86_400_000L,
                     limit = 40,
                 )
+                progHits = prs
+                searching = false
             }
-            chDef.await() to prDef.await()
+            launch {
+                chs = repo.loadChannelsWindow(sources, query = q, limit = 24)
+                channelHits = chs
+            }
         }
-        channelHits = chs
-        progHits = prs
         searching = false
         stateStore.addSearchQuery(q)
         ExtUiBenchBus.recordMetric(
