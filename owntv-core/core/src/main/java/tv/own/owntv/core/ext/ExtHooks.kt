@@ -1,9 +1,11 @@
 package tv.own.owntv.core.ext
 
 import android.content.Context
+import androidx.paging.PagingSource
 import okhttp3.Request
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
+import tv.own.owntv.core.database.entity.MovieEntity
 import tv.own.owntv.core.player.PlayerBudget
 
 /**
@@ -24,6 +26,7 @@ object ExtHooks {
         fun allowThumbnails(context: Context): Boolean = true
         fun isPlaybackActive(): Boolean = false
         fun setPlaybackActive(active: Boolean) = Unit
+        fun onBeforePlaybackStart() = Unit
     }
 
     interface SyncCoordinatorHook {
@@ -32,6 +35,7 @@ object ExtHooks {
         fun batchSize(fresh: Boolean, defaultSize: Int): Int = defaultSize
         fun allowNonEmptyBulkDrop(): Boolean = false
         suspend fun onSourceSynced(sourceId: Long) = Unit
+        suspend fun checkpointWalIfIdle() = Unit
     }
 
     interface HttpConditionalHook {
@@ -43,6 +47,9 @@ object ExtHooks {
     }
 
     interface EpgExtHook {
+        fun acceptProgrammeTitle(title: String): Boolean = true
+        fun filterDescription(storeId: Long, description: String?): String? = description
+        fun onTrimMemory(level: Int) = Unit
         suspend fun onEpgSynced(epgSourceId: Long) = Unit
         suspend fun searchEpgFts(query: String, fromMs: Long, toMs: Long, limit: Int): List<EpgProgrammeEntity>? = null
         suspend fun cachedGuideRow(
@@ -63,12 +70,15 @@ object ExtHooks {
         ): String? = defaultResolver()
 
         fun onStreamError(channelId: Long, httpCode: Int, attempt: Int): FailoverAction = FailoverAction.NONE
+        suspend fun nextFailoverChannel(channelId: Long): ChannelEntity? = null
     }
 
     interface CatalogFilterHook {
         fun isTidyViewEnabled(): Boolean = false
         fun isAdultUnlocked(): Boolean = false
         fun failoverMembersFor(channelId: Long): List<Long> = emptyList()
+        fun keysetChannelPaging(sourceIds: List<Long>, categoryId: Long?): PagingSource<Int, ChannelEntity>? = null
+        fun keysetMoviePaging(sourceIds: List<Long>, categoryId: Long?): PagingSource<Int, MovieEntity>? = null
     }
 
     @Volatile var memory: MemoryRegulatorHook = object : MemoryRegulatorHook {}

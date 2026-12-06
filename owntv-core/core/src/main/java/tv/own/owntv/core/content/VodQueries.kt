@@ -45,7 +45,7 @@ fun moviePagingSource(
                 rating -> movieDao.pagingAllRating(ids)
                 dateAdded -> movieDao.pagingAllDateAdded(ids)
                 playlist -> movieDao.pagingAllOriginal(ids)
-                else -> movieDao.pagingAll(ids)
+                else -> tv.own.owntv.core.ext.ExtHooks.catalog.keysetMoviePaging(ids, null) ?: movieDao.pagingAll(ids)
             }
             LiveKey.Favorites -> movieDao.pagingFavoritesManual(profileId, ContentOrderEntity.FAV_CONTEXT, ids)
             LiveKey.History -> movieDao.pagingHistory(profileId, ids)
@@ -56,7 +56,8 @@ fun moviePagingSource(
                 when {
                     rating -> movieDao.pagingByCategoryRating(key.id)
                     dateAdded -> movieDao.pagingByCategoryDateAdded(key.id)
-                    !hasManualOrder(ctxKey) -> if (playlist) movieDao.pagingByCategory(key.id) else movieDao.pagingByCategoryAlpha(key.id)
+                    !hasManualOrder(ctxKey) -> if (playlist) movieDao.pagingByCategory(key.id)
+                        else tv.own.owntv.core.ext.ExtHooks.catalog.keysetMoviePaging(ids, key.id) ?: movieDao.pagingByCategoryAlpha(key.id)
                     else -> movieDao.pagingByCategoryManual(key.id, profileId, ctxKey, alpha = !playlist)
                 }
             }

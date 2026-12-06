@@ -12,7 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import androidx.paging.PagingSource
 import org.koin.core.context.GlobalContext
+import pl.iptv.owntv.ext.sync.SequentialSyncCoordinator
 import pl.iptv.owntv.ext.epg.BoundedGuideCache
 import pl.iptv.owntv.ext.epg.IncrementalEpgFtsIndexer
 import pl.iptv.owntv.ext.memory.PhysicalMemoryRegulator
@@ -220,6 +222,9 @@ class ExtAutomationReceiver : BroadcastReceiver() {
         val memReg = koin.get<PhysicalMemoryRegulator>()
         val vault = koin.get<KeystoreCredentialVault>()
         val httpCond = koin.get<HttpConditionalFetcher>()
+        val syncCoord = koin.get<SequentialSyncCoordinator>()
+
+        syncCoord.checkpointWalIfIdle()
 
         val sb = StringBuilder()
         sb.appendLine("CMD=BENCH_P11")
@@ -372,8 +377,15 @@ class ExtAutomationReceiver : BroadcastReceiver() {
             }
         }
         val foChainSize = if (hlsSampleId > 0) router.loadFailoverChain(hlsSampleId).size else 0
+        val nextFo = if (hlsSampleId > 0) router.nextFailoverChannel(hlsSampleId) else null
+        val chKeysetLoad = router.keysetChannelPaging(listOf(1L, 2L, 3L, 4L, 5L, 6L), null)
+            ?.load(PagingSource.LoadParams.Refresh(null, 60, false))
+        val chPageCount = (chKeysetLoad as? PagingSource.LoadResult.Page)?.data?.size ?: -1
+        val movKeysetLoad = router.keysetMoviePaging(listOf(1L, 2L, 3L, 4L, 5L, 6L), null)
+            ?.load(PagingSource.LoadParams.Refresh(null, 60, false))
+        val movPageCount = (movKeysetLoad as? PagingSource.LoadResult.Page)?.data?.size ?: -1
         val ftsDeltaMs = ftsIndexer.indexDeltaForSource(-1L).elapsedMs
-        sb.appendLine("FAILOVER_TEST 502_1=$a502First 502_2=$a502Second 404=$a404 hlsGdSampleId=$hlsSampleId chainLen=$foChainSize epgFtsDeltaMs=$ftsDeltaMs")
+        sb.appendLine("FAILOVER_TEST 502_1=$a502First 502_2=$a502Second 404=$a404 hlsGdSampleId=$hlsSampleId chainLen=$foChainSize nextFailoverId=${nextFo?.id ?: -1} keysetLive=$chPageCount keysetMov=$movPageCount epgFtsDeltaMs=$ftsDeltaMs")
 
         // 5. Keystore AES-GCM & StreamHub ring self-check
         val secretSample = "user=trex_secret&password=my_secret_pw"

@@ -1,10 +1,15 @@
 package pl.iptv.owntv.ext.player
 
+import androidx.paging.PagingSource
 import androidx.room.useReaderConnection
+import pl.iptv.owntv.ext.paging.ExtKeysetChannelPagingSource
+import pl.iptv.owntv.ext.paging.ExtKeysetMoviePagingSource
 import tv.own.owntv.core.database.OwnTVDatabase
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
+import tv.own.owntv.core.database.entity.MovieEntity
 import tv.own.owntv.core.ext.ExtHooks
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -18,6 +23,7 @@ class FailoverAndArchiveRouter(
 ) : ExtHooks.ArchiveFailoverHook, ExtHooks.CatalogFilterHook {
 
     private val reloadAttempts = ConcurrentHashMap<Long, Int>()
+    private val triedFailoverIds = Collections.newSetFromMap(ConcurrentHashMap<Long, Boolean>())
     private val tidyViewEnabled = AtomicBoolean(true)
     private val adultUnlocked = AtomicBoolean(false)
 
@@ -130,6 +136,55 @@ class FailoverAndArchiveRouter(
     }
 
     override fun failoverMembersFor(channelId: Long): List<Long> = emptyList()
+
+    override fun keysetChannelPaging(sourceIds: List<Long>, categoryId: Long?): PagingSource<Int, ChannelEntity>? {
+        val db = dbProvider() ?: return null
+        return ExtKeysetChannelPagingSource(db, sourceIds, categoryId, this)
+    }
+
+    override fun keysetMoviePaging(sourceIds: List<Long>, categoryId: Long?): PagingSource<Int, MovieEntity>? {
+        val db = dbProvider() ?: return null
+        return ExtKeysetMoviePagingSource(db, sourceIds, categoryId, this)
+    }
+
+    override suspend fun nextFailoverChannel(channelId: Long): ChannelEntity? {
+        triedFailoverIds.add(channelId)
+        val chain = loadFailoverChain(channelId)
+        val nextId = chain.firstOrNull { it != channelId && it !in triedFailoverIds } ?: run {
+            triedFailoverIds.removeAll(chain.toSet())
+            return null
+        }
+        triedFailoverIds.add(nextId)
+        val db = dbProvider() ?: return null
+        return runCatching {
+            db.useReaderConnection { conn ->
+                conn.usePrepared(
+                    """
+                    SELECT id, sourceId, categoryId, name, logoUrl, streamUrl, epgChannelId, number, remoteId, sortOrder, catchup, catchupDays, catchupSource, catchupType
+                    FROM channels WHERE id = ? LIMIT 1
+                    """.trimIndent(),
+                ) { s ->
+                    if (!s.step()) null
+                    else ChannelEntity(
+                        id = s.getLong(0),
+                        sourceId = s.getLong(1),
+                        categoryId = if (s.isNull(2)) null else s.getLong(2),
+                        name = s.getText(3),
+                        logoUrl = if (s.isNull(4)) null else s.getText(4),
+                        streamUrl = s.getText(5),
+                        epgChannelId = if (s.isNull(6)) null else s.getText(6),
+                        number = if (s.isNull(7)) null else s.getLong(7).toInt(),
+                        remoteId = if (s.isNull(8)) null else s.getText(8),
+                        sortOrder = s.getLong(9).toInt(),
+                        catchup = s.getLong(10) != 0L,
+                        catchupDays = s.getLong(11).toInt(),
+                        catchupSource = if (s.isNull(12)) null else s.getText(12),
+                        catchupType = if (s.isNull(13)) null else s.getText(13),
+                    )
+                }
+            }
+        }.getOrNull()
+    }
 
     suspend fun loadFailoverChain(channelId: Long): List<Long> {
         val db = dbProvider() ?: return listOf(channelId)

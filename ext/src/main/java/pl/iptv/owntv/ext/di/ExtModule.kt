@@ -37,8 +37,9 @@ val extModule = module {
 }
 
 object ExtBootstrap {
-    fun install(koin: Koin) {
+    fun install(koin: Koin, onClearImageCache: (() -> Unit)? = null) {
         val mem = koin.get<PhysicalMemoryRegulator>()
+        mem.onClearImageCache = onClearImageCache
         val http = koin.get<HttpConditionalFetcher>()
         val sync = koin.get<SequentialSyncCoordinator>()
         val epg = koin.get<BoundedGuideCache>()

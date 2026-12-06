@@ -423,16 +423,18 @@ class EpgRepository(
                             onProgramme = { channelId, startMs, stopMs, title, desc, details ->
                                 val key = channelId.trim().lowercase()
                                 if (stopMs > pastCutoffFor(key) && startMs < to && (needed == null || key in needed) &&
+                                    tv.own.owntv.core.ext.ExtHooks.epg.acceptProgrammeTitle(title) &&
                                     feedDedupe.accept(key, startMs, stopMs, title)
                                 ) {
                                     channelsWithProgrammes.add(key)
+                                    val filteredDesc = tv.own.owntv.core.ext.ExtHooks.epg.filterDescription(storeId, desc)
                                     val programme = EpgProgrammeEntity(
                                         sourceId = storeId,
                                         epgChannelId = key,
                                         startMs = startMs,
                                         stopMs = stopMs,
                                         title = title,
-                                        description = desc,
+                                        description = filteredDesc,
                                     ).withDetails(details)
                                     val hash = programme.computeContentHash()
                                     when (val decision = hashTracker.observe(key, startMs, hash)) {

@@ -1,6 +1,8 @@
 package pl.iptv.owntv.ext.memory
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PhysicalMemoryRegulatorTest {
@@ -32,5 +34,21 @@ class PhysicalMemoryRegulatorTest {
             PhysicalMemoryRegulator.RamTier.LOW_RAM,
             PhysicalMemoryRegulator.classify((4.0 * gib).toLong(), (0.3 * gib).toLong()),
         )
+    }
+
+    @Test
+    fun clearsImageCacheBeforePlaybackOnLowAndMidRam() {
+        var cleared = false
+        val reg = PhysicalMemoryRegulator(null).apply {
+            onClearImageCache = { cleared = true }
+            tierOverrideForTest = PhysicalMemoryRegulator.RamTier.LOW_RAM
+        }
+        reg.onBeforePlaybackStart()
+        assertTrue(cleared)
+
+        cleared = false
+        reg.tierOverrideForTest = PhysicalMemoryRegulator.RamTier.HIGH_RAM
+        reg.onBeforePlaybackStart()
+        assertFalse(cleared)
     }
 }

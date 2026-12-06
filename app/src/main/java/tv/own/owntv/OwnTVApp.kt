@@ -131,7 +131,9 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
             androidContext(this@OwnTVApp)
             modules(coreModule, appModule, databaseModule, dataModule, playerModule, pl.iptv.owntv.ext.di.extModule)
         }
-        pl.iptv.owntv.ext.di.ExtBootstrap.install(GlobalContext.get())
+        pl.iptv.owntv.ext.di.ExtBootstrap.install(GlobalContext.get()) {
+            runCatching { SingletonImageLoader.get(this@OwnTVApp).memoryCache?.clear() }
+        }
         Perf.stamp("koin-started")
         // A chosen icon colour ("Later", the first-run pick, a restore) reaches the launcher when the app
         // is next in the background, never while it is on screen.
@@ -251,6 +253,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
             runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
         }
+        tv.own.owntv.core.ext.ExtHooks.epg.onTrimMemory(level)
         // The engines judge the level themselves: UI_HIDDEN (every Home press) is not pressure for them,
         // and used to leave mpv on a trimmed cache for the rest of the session.
         runCatching { GlobalContext.getOrNull()?.getOrNull<tv.own.owntv.player.PlaybackEngines>()?.onTrimMemory(level) }

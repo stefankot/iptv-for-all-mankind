@@ -39,7 +39,8 @@ fun livePagingSource(
     val playlist = sort == SettingsRepository.SortMode.PLAYLIST
     return if (query.isBlank()) {
         when (key) {
-            LiveKey.All -> if (playlist) channelDao.pagingAllOriginal(ids) else channelDao.pagingAll(ids)
+            LiveKey.All -> if (playlist) channelDao.pagingAllOriginal(ids)
+                else tv.own.owntv.core.ext.ExtHooks.catalog.keysetChannelPaging(ids, null) ?: channelDao.pagingAll(ids)
             LiveKey.Favorites -> channelDao.pagingFavoritesManual(profileId, ContentOrderEntity.FAV_CONTEXT, ids)
             LiveKey.History -> channelDao.pagingHistory(profileId, ids)
             LiveKey.Catchup -> if (playlist) channelDao.pagingCatchupOriginal(ids) else channelDao.pagingCatchup(ids)
@@ -49,7 +50,8 @@ fun livePagingSource(
                 // Fast path: no manual order in this folder → the plain indexed query has
                 // the identical (sortOrder, name) order without the join-sort.
                 if (!hasManualOrder(ctxKey)) {
-                    if (playlist) channelDao.pagingByCategory(key.id) else channelDao.pagingByCategoryAlpha(key.id)
+                    if (playlist) channelDao.pagingByCategory(key.id)
+                    else tv.own.owntv.core.ext.ExtHooks.catalog.keysetChannelPaging(ids, key.id) ?: channelDao.pagingByCategoryAlpha(key.id)
                 } else {
                     channelDao.pagingByCategoryManual(key.id, profileId, ctxKey, alpha = !playlist)
                 }

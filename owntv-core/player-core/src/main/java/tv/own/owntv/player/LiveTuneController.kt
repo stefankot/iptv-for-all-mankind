@@ -208,6 +208,7 @@ class LiveTuneController(
      */
     suspend fun start(channel: ChannelEntity, source: SourceEntity?, resolved: String? = null) {
         tv.own.owntv.core.ext.ExtHooks.memory.setPlaybackActive(true)
+        tv.own.owntv.core.ext.ExtHooks.memory.onBeforePlaybackStart()
         previewJob?.cancel()
         cancelLadderJobs()
         val token = ++tuneToken
@@ -985,6 +986,12 @@ class LiveTuneController(
         when (tv.own.owntv.core.ext.ExtHooks.archiveFailover.onStreamError(channel.id, code, attempt = 1)) {
             tv.own.owntv.core.ext.ExtHooks.FailoverAction.RELOAD_ONCE_700MS -> {
                 scope.launch { delay(700L); tune(channel) }
+                return
+            }
+            tv.own.owntv.core.ext.ExtHooks.FailoverAction.SWITCH_MEMBER -> {
+                scope.launch {
+                    tv.own.owntv.core.ext.ExtHooks.archiveFailover.nextFailoverChannel(channel.id)?.let { tune(it) }
+                }
                 return
             }
             else -> Unit

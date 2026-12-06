@@ -1,5 +1,6 @@
 package pl.iptv.owntv.ext.epg
 
+import android.content.ComponentCallbacks2
 import android.util.LruCache
 import androidx.room.useReaderConnection
 import pl.iptv.owntv.ext.memory.PhysicalMemoryRegulator
@@ -37,6 +38,22 @@ class BoundedGuideCache(
                 bytes += 80 + (p.title.length * 2) + ((p.description?.length ?: 0) * 2)
             }
             return bytes.coerceAtLeast(64)
+        }
+    }
+
+    override fun acceptProgrammeTitle(title: String): Boolean =
+        IncrementalEpgFtsIndexer.isAcceptableTitle(title)
+
+    override fun filterDescription(storeId: Long, description: String?): String? {
+        if (description.isNullOrBlank()) return null
+        // Keep full synopses for priority XMLTV / primary source; trim redundant secondary descriptions.
+        return if (storeId <= 0L || storeId == 1L) description else null
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            invalidateAll()
         }
     }
 

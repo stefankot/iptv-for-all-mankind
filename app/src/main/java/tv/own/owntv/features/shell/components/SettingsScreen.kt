@@ -106,7 +106,7 @@ import tv.own.owntv.ui.theme.primary
 
 internal enum class TileTone { PRIMARY, SECONDARY, TERTIARY }
 
-private enum class SettingsTab { ROOT, LANGUAGE, SOURCES, EPG, BACKUP, LOCAL_SYNC, CUSTOMIZE, HOME, NETWORK, DNS, METADATA, THEINTRODB, OPEN_SUBTITLES, WEATHER, CH_NAV, PANEL_WIDTH, GUIDE_WIDTH, GLASS_EFFECT, CONTENT_MENUS, FONTS, BROWSING, SUBTITLE_STYLE, SPORTS }
+private enum class SettingsTab { ROOT, LANGUAGE, SOURCES, EPG, BACKUP, LOCAL_SYNC, CUSTOMIZE, HOME, NETWORK, DNS, METADATA, THEINTRODB, OPEN_SUBTITLES, WEATHER, CH_NAV, PANEL_WIDTH, GUIDE_WIDTH, GLASS_EFFECT, CONTENT_MENUS, FONTS, BROWSING, SUBTITLE_STYLE, SPORTS, EXT_DIAGNOSTICS }
 
 @Composable
 private fun epgShiftLabel(minutes: Int): String {
@@ -429,6 +429,10 @@ fun SettingsScreen(
             SettingsTab.FONTS -> tv.own.owntv.features.settings.FontSettingsScreen(
                 current = fontCustomization, onSet = onSetFontCustomization, familyLabel = { fontFamilyLabel(it) },
                 onBack = { tab = SettingsTab.ROOT }, modifier = modifier,
+            )
+            SettingsTab.EXT_DIAGNOSTICS -> pl.iptv.owntv.ext.ui.ExtDiagnosticsHostScreen(
+                onBack = { tab = SettingsTab.ROOT },
+                modifier = sub,
             )
             SettingsTab.ROOT -> Unit
     }
@@ -793,6 +797,13 @@ fun SettingsScreen(
             chip = if (updateCheckOnStart) stringResource(R.string.common_on) else stringResource(R.string.common_off),
             chipTone = if (updateCheckOnStart) TileTone.PRIMARY else TileTone.SECONDARY,
             onClick = { settingsVm.setUpdateCheckOnStart(!updateCheckOnStart) },
+        ),
+        RootRow(
+            tabRowKey(SettingsTab.EXT_DIAGNOSTICS), TileTone.PRIMARY, OwnTVIcon.INFO,
+            title = stringResource(pl.iptv.owntv.ext.R.string.ext_settings_title),
+            desc = stringResource(pl.iptv.owntv.ext.R.string.ext_settings_desc),
+            focus = rowFocus.getValue(SettingsTab.EXT_DIAGNOSTICS),
+            onClick = { open(SettingsTab.EXT_DIAGNOSTICS) },
         ),
         RootRow(
             tabRowKey(SettingsTab.NETWORK), TileTone.SECONDARY, OwnTVIcon.NETWORK,

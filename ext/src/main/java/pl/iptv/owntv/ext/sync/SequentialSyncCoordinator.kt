@@ -51,6 +51,17 @@ class SequentialSyncCoordinator(
         onPostSyncHook?.invoke(sourceId)
     }
 
+    override suspend fun checkpointWalIfIdle() {
+        if (memoryRegulator.isPlaybackActive()) return
+        val db = dbProvider() ?: return
+        runCatching {
+            db.useWriterConnection { conn ->
+                conn.execSQL("PRAGMA wal_checkpoint(TRUNCATE)")
+            }
+            Log.i(TAG, "WAL checkpoint(TRUNCATE) completed")
+        }
+    }
+
     fun setSelectedCategories(sourceId: Long, remoteCategoryIds: Set<String>) {
         if (remoteCategoryIds.isEmpty()) selectedCategoryIdsBySource.remove(sourceId)
         else selectedCategoryIdsBySource[sourceId] = remoteCategoryIds

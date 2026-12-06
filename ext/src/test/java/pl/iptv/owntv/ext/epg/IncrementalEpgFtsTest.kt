@@ -28,4 +28,15 @@ class IncrementalEpgFtsTest {
         assertEquals(2, BoundedGuideCache.extractPlusShiftHours("Canal+ Sport +2"))
         assertNull(BoundedGuideCache.extractPlusShiftHours("Canal+ Sport"))
     }
+
+    @Test
+    fun retainsFullDescriptionOnlyForPrioritySources() {
+        val mem = pl.iptv.owntv.ext.memory.PhysicalMemoryRegulator(null)
+        val indexer = IncrementalEpgFtsIndexer { null }
+        val cache = BoundedGuideCache(mem, { null }, indexer)
+        assertEquals("Opis główny", cache.filterDescription(-1L, "Opis główny"))
+        assertNull(cache.filterDescription(3L, "Opis zapasowy"))
+        assertFalse(cache.acceptProgrammeTitle("Brak danych"))
+        assertTrue(cache.acceptProgrammeTitle("Wiadomości"))
+    }
 }

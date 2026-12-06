@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ext_settings_title">Optymalizacja :ext i Tidy View</string>
+    <string name="ext_settings_desc">Diagnostyka pamięci, rozmiar bazy DB/WAL, scalanie duplikatów i widok Tidy View</string>
+</resources>

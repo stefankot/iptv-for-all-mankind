@@ -44,11 +44,20 @@ class PhysicalMemoryRegulator(
 
     private val _playbackActive = MutableStateFlow(false)
     val playbackActive: StateFlow<Boolean> = _playbackActive.asStateFlow()
+    @Volatile var onClearImageCache: (() -> Unit)? = null
+    internal var tierOverrideForTest: RamTier? = null
 
     override fun isPlaybackActive(): Boolean = _playbackActive.value
 
     override fun setPlaybackActive(active: Boolean) {
         _playbackActive.value = active
+    }
+
+    override fun onBeforePlaybackStart() {
+        val tier = tierOverrideForTest ?: snapshot().tier
+        if (tier != RamTier.HIGH_RAM) {
+            onClearImageCache?.invoke()
+        }
     }
 
     fun snapshot(ctx: Context? = context): MemorySnapshot {

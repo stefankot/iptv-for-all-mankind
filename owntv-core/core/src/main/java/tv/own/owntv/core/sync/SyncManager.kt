@@ -145,6 +145,7 @@ class SyncManager(
                         }
                     }
                     tv.own.owntv.core.ext.ExtHooks.sync.onSourceSynced(source.id)
+                    tv.own.owntv.core.ext.ExtHooks.sync.checkpointWalIfIdle()
                     // Stamp lastSyncAt only when this pass covered every enabled+constrained section.
                     // A staged partial pass leaves it null; the background remainder worker stamps via
                     // completesInitialSync. Comparing against enabledFor (not enabledOf) keeps M3U
