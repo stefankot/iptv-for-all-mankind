@@ -21,6 +21,7 @@ import tv.own.owntv.core.epg.EpgMatcher
 import tv.own.owntv.core.epg.displayLogoUrl
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.settings.SettingsRepository
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -70,40 +71,109 @@ class NuvioEngineRepository(
         sourceDao.getById(sourceId)
     }
 
+    private val polishCatRegex = Regex("""(^|[\s|:\-\[\(])PL([\s|:\-\]\)]|$)""")
+
+    private suspend fun loadActiveSourcesMeta(sourceIds: List<Long>): List<SourceEntity> =
+        sourceDao.getAllOnce().filter { it.id in sourceIds }
+
+    private fun isHlsGdSource(src: SourceEntity): Boolean =
+        src.name.equals("hls.gd", ignoreCase = true) || src.url.contains("hls.gd", ignoreCase = true)
+
+    private fun isPolishCategoryName(name: String): Boolean {
+        val u = name.trim().uppercase(Locale.ROOT)
+        return u.contains("POLAND") || u.contains("POLSK") || polishCatRegex.containsMatchIn(u)
+    }
+
+    private suspend fun loadPolishCategoryIds(sourceIds: List<Long>): List<Long> {
+        if (sourceIds.isEmpty()) return emptyList()
+        val ids = sourceIds.joinToString(",")
+        val includeAdult = router.isAdultUnlocked()
+        val out = ArrayList<Long>(32)
+        db.useReaderConnection { conn ->
+            val sql = buildString {
+                append("SELECT id, name FROM categories WHERE mediaType = 'LIVE' AND sourceId IN ($ids)")
+                if (!includeAdult) {
+                    append(" AND LOWER(name) NOT LIKE '%xxx%' AND LOWER(name) NOT LIKE '%18+%' AND LOWER(name) NOT LIKE '%adult%'")
+                }
+            }
+            conn.usePrepared(sql) { stmt ->
+                while (stmt.step()) {
+                    val id = stmt.getLong(0)
+                    val name = stmt.getText(1)
+                    if (isPolishCategoryName(name)) out.add(id)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun StringBuilder.appendChannelFilters(
+        disabledCats: Set<Long>,
+        hiddenChannels: Set<Long>,
+        adult: Boolean,
+        tidy: Boolean,
+    ) {
+        if (disabledCats.isNotEmpty()) {
+            append(" AND (t.categoryId IS NULL OR t.categoryId NOT IN (")
+                .append(disabledCats.take(300).joinToString(",")).append("))")
+        }
+        if (hiddenChannels.isNotEmpty()) {
+            append(" AND t.id NOT IN (").append(hiddenChannels.take(300).joinToString(",")).append(")")
+        }
+        if (!adult) {
+            append(" AND (c.name IS NULL OR (LOWER(c.name) NOT LIKE '%xxx%' AND LOWER(c.name) NOT LIKE '%18+%' AND LOWER(c.name) NOT LIKE '%adult%'))")
+        }
+        if (tidy) {
+            append(
+                """
+                 AND NOT EXISTS (
+                    SELECT 1 FROM ext_member em
+                    JOIN ext_group eg ON eg.group_id = em.group_id
+                    WHERE em.media_type = 'LIVE' AND em.item_id = t.id AND eg.primary_item_id != t.id
+                )
+                """.trimIndent(),
+            )
+        }
+    }
+
     suspend fun loadCategories(sourceIds: List<Long>): List<NuvioCategory> = withContext(Dispatchers.IO) {
         if (sourceIds.isEmpty()) return@withContext emptyList()
         val ids = sourceIds.joinToString(",")
         val includeAdult = router.isAdultUnlocked()
-        val out = ArrayList<NuvioCategory>(64)
+        val hlsIds = loadActiveSourcesMeta(sourceIds).filter(::isHlsGdSource).mapTo(HashSet()) { it.id }
+        val raw = ArrayList<NuvioCategory>(128)
         db.useReaderConnection { conn ->
             val sql = buildString {
-                append(
-                    """
-                    SELECT c.id, c.sourceId, c.name, COUNT(ch.id) AS cnt
-                    FROM categories c
-                    JOIN channels ch ON ch.categoryId = c.id
-                    WHERE c.mediaType = 'LIVE' AND c.sourceId IN ($ids)
-                    """.trimIndent(),
-                )
+                append("SELECT id, sourceId, name FROM categories WHERE mediaType = 'LIVE' AND sourceId IN ($ids)")
                 if (!includeAdult) {
-                    append(" AND LOWER(c.name) NOT LIKE '%xxx%' AND LOWER(c.name) NOT LIKE '%18+%' AND LOWER(c.name) NOT LIKE '%adult%'")
+                    append(" AND LOWER(name) NOT LIKE '%xxx%' AND LOWER(name) NOT LIKE '%18+%' AND LOWER(name) NOT LIKE '%adult%'")
                 }
-                append(" GROUP BY c.id HAVING cnt > 0 ORDER BY cnt DESC, c.name ASC LIMIT 80")
             }
             conn.usePrepared(sql) { stmt ->
                 while (stmt.step()) {
-                    out.add(
+                    raw.add(
                         NuvioCategory(
                             id = stmt.getLong(0),
                             sourceId = stmt.getLong(1),
                             name = stmt.getText(2),
-                            channelCount = stmt.getLong(3).toInt(),
+                            channelCount = 0,
                         ),
                     )
                 }
             }
         }
-        out
+        raw.sortedWith(
+            compareBy<NuvioCategory>(
+                { cat ->
+                    when {
+                        cat.sourceId in hlsIds -> 0
+                        isPolishCategoryName(cat.name) -> 1
+                        else -> 2
+                    }
+                },
+                { it.name.lowercase(Locale.ROOT) },
+            ),
+        ).take(80)
     }
 
     suspend fun loadChannelsWindow(
@@ -126,78 +196,65 @@ class NuvioEngineRepository(
         val qNorm = query.trim().takeIf { it.isNotBlank() }?.let { nameKeyOf(it) }
 
         val out = ArrayList<NuvioChannel>(limit)
+        val seenIds = HashSet<Long>(limit)
         if (categoryId == null && onlyChannelIds.isNullOrEmpty() && qNorm == null && offset == 0) {
-            val now = System.currentTimeMillis()
-            val lookback = now - 86_400_000L
-            val winFrom = now - 3_600_000L
-            val winTo = now + 7_200_000L
+            val hlsIds = loadActiveSourcesMeta(sourceIds).filter(::isHlsGdSource).map { it.id }
+            val plCatIds = loadPolishCategoryIds(sourceIds).filter { it !in disabledCats }
             db.useReaderConnection { conn ->
-                val epgFirstSql = buildString {
-                    append(
-                        """
-                        SELECT t.id, t.sourceId, t.categoryId, t.name, t.logoUrl, t.streamUrl,
-                               t.epgChannelId, t.number, t.catchup, t.catchupDays, t.catchupSource, t.catchupType,
-                               c.name AS catName
-                        FROM channels t
-                        LEFT JOIN categories c ON c.id = t.categoryId
-                        WHERE t.sourceId IN ($idsPlaceholder)
-                          AND t.epgChannelId IS NOT NULL AND t.epgChannelId != ''
-                        """.trimIndent(),
-                    )
-                    if (disabledCats.isNotEmpty()) {
-                        append(" AND (t.categoryId IS NULL OR t.categoryId NOT IN (")
-                            .append(disabledCats.take(300).joinToString(",")).append("))")
-                    }
-                    if (hiddenChannels.isNotEmpty()) {
-                        append(" AND t.id NOT IN (").append(hiddenChannels.take(300).joinToString(",")).append(")")
-                    }
-                    if (!adult) {
-                        append(" AND (c.name IS NULL OR (LOWER(c.name) NOT LIKE '%xxx%' AND LOWER(c.name) NOT LIKE '%18+%' AND LOWER(c.name) NOT LIKE '%adult%'))")
-                    }
-                    if (tidy) {
+                if (hlsIds.isNotEmpty()) {
+                    val hlsPlaceholder = hlsIds.joinToString(",")
+                    val sql0 = buildString {
                         append(
                             """
-                             AND NOT EXISTS (
-                                SELECT 1 FROM ext_member em
-                                JOIN ext_group eg ON eg.group_id = em.group_id
-                                WHERE em.media_type = 'LIVE' AND em.item_id = t.id AND eg.primary_item_id != t.id
-                            )
+                            SELECT t.id, t.sourceId, t.categoryId, t.name, t.logoUrl, t.streamUrl,
+                                   t.epgChannelId, t.number, t.catchup, t.catchupDays, t.catchupSource, t.catchupType,
+                                   c.name AS catName
+                            FROM channels t
+                            LEFT JOIN categories c ON c.id = t.categoryId
+                            WHERE t.sourceId IN ($hlsPlaceholder)
                             """.trimIndent(),
                         )
+                        appendChannelFilters(disabledCats, hiddenChannels, adult, tidy)
+                        append(" ORDER BY t.catchup DESC, t.sortOrder ASC, t.name ASC LIMIT ?")
                     }
-                    append(
-                        """
-                         AND EXISTS (
-                            SELECT 1 FROM epg_programmes e
-                            WHERE e.epgChannelId = LOWER(t.epgChannelId)
-                              AND e.startMs > ? AND e.stopMs > ? AND e.startMs < ?
-                        )
-                        ORDER BY CASE WHEN LOWER(t.streamUrl) LIKE '%hls.gd%' THEN 0 WHEN LOWER(t.name) LIKE '%pl%' THEN 1 ELSE 2 END,
-                                 t.catchup DESC,
-                                 CASE WHEN t.number IS NULL THEN 1 ELSE 0 END,
-                                 t.number ASC,
-                                 t.nameKey ASC,
-                                 t.id ASC
-                        LIMIT ?
-                        """.trimIndent(),
-                    )
+                    conn.usePrepared(sql0) { stmt ->
+                        stmt.bindLong(1, limit.toLong())
+                        while (stmt.step()) {
+                            val ch = mapChannelRow(stmt, srcNames)
+                            channelRamMemo[ch.id] = ch
+                            if (seenIds.add(ch.id)) out.add(ch)
+                        }
+                    }
                 }
-                conn.usePrepared(epgFirstSql) { stmt ->
-                    stmt.bindLong(1, lookback)
-                    stmt.bindLong(2, winFrom)
-                    stmt.bindLong(3, winTo)
-                    stmt.bindLong(4, limit.toLong())
-                    while (stmt.step()) {
-                        val ch = mapChannelRow(stmt, srcNames)
-                        channelRamMemo[ch.id] = ch
-                        out.add(ch)
+                if (out.size < limit && plCatIds.isNotEmpty()) {
+                    val plPlaceholder = plCatIds.take(300).joinToString(",")
+                    val sql1 = buildString {
+                        append(
+                            """
+                            SELECT t.id, t.sourceId, t.categoryId, t.name, t.logoUrl, t.streamUrl,
+                                   t.epgChannelId, t.number, t.catchup, t.catchupDays, t.catchupSource, t.catchupType,
+                                   c.name AS catName
+                            FROM channels t
+                            LEFT JOIN categories c ON c.id = t.categoryId
+                            WHERE t.categoryId IN ($plPlaceholder)
+                            """.trimIndent(),
+                        )
+                        appendChannelFilters(emptySet(), hiddenChannels, adult, tidy)
+                        append(" ORDER BY t.catchup DESC, t.sortOrder ASC, t.name ASC LIMIT ?")
+                    }
+                    conn.usePrepared(sql1) { stmt ->
+                        stmt.bindLong(1, (limit - out.size).toLong())
+                        while (stmt.step()) {
+                            val ch = mapChannelRow(stmt, srcNames)
+                            channelRamMemo[ch.id] = ch
+                            if (seenIds.add(ch.id)) out.add(ch)
+                        }
                     }
                 }
             }
             if (out.size >= limit) return@withContext out
         }
 
-        val seenIds = out.mapTo(HashSet(out.size)) { it.id }
         val remainingLimit = (limit - out.size).coerceAtLeast(1)
         db.useReaderConnection { conn ->
             val sql = buildString {
@@ -215,31 +272,18 @@ class NuvioEngineRepository(
                 if (!onlyChannelIds.isNullOrEmpty()) {
                     append(" AND t.id IN (").append(onlyChannelIds.take(150).joinToString(",")).append(")")
                 }
-                if (disabledCats.isNotEmpty() && onlyChannelIds.isNullOrEmpty()) {
-                    append(" AND (t.categoryId IS NULL OR t.categoryId NOT IN (")
-                        .append(disabledCats.take(300).joinToString(",")).append("))")
-                }
-                if (hiddenChannels.isNotEmpty() && onlyChannelIds.isNullOrEmpty()) {
-                    append(" AND t.id NOT IN (").append(hiddenChannels.take(300).joinToString(",")).append(")")
-                }
-                if (!adult) {
-                    append(" AND (c.name IS NULL OR (LOWER(c.name) NOT LIKE '%xxx%' AND LOWER(c.name) NOT LIKE '%18+%' AND LOWER(c.name) NOT LIKE '%adult%'))")
-                }
-                if (tidy && onlyChannelIds.isNullOrEmpty()) {
-                    append(
-                        """
-                         AND NOT EXISTS (
-                            SELECT 1 FROM ext_member em
-                            JOIN ext_group eg ON eg.group_id = em.group_id
-                            WHERE em.media_type = 'LIVE' AND em.item_id = t.id AND eg.primary_item_id != t.id
-                        )
-                        """.trimIndent(),
-                    )
-                }
+                appendChannelFilters(
+                    disabledCats = if (onlyChannelIds.isNullOrEmpty()) disabledCats else emptySet(),
+                    hiddenChannels = if (onlyChannelIds.isNullOrEmpty()) hiddenChannels else emptySet(),
+                    adult = adult,
+                    tidy = tidy && onlyChannelIds.isNullOrEmpty(),
+                )
                 if (qNorm != null) {
                     append(" AND t.nameKey >= ? AND t.nameKey < ?")
+                    append(" ORDER BY t.nameKey ASC LIMIT ? OFFSET ?")
+                } else {
+                    append(" ORDER BY t.sortOrder ASC, t.name ASC LIMIT ? OFFSET ?")
                 }
-                append(" ORDER BY CASE WHEN t.number IS NULL THEN 1 ELSE 0 END, t.number ASC, t.nameKey ASC, t.id ASC LIMIT ? OFFSET ?")
             }
             conn.usePrepared(sql) { stmt ->
                 var idx = 1
@@ -420,59 +464,54 @@ class NuvioEngineRepository(
         val adult = router.isAdultUnlocked()
         val disabledCats = stateStore.disabledCategoryIds.value
         val hiddenChannels = stateStore.hiddenChannelIds.value
-        val idsPlaceholder = sourceIds.joinToString(",")
-        val fromBound = nowMs - 16L * 3_600_000L
-        val out = ArrayList<NuvioChannel>(limit)
+        val hlsIds = loadActiveSourcesMeta(sourceIds).filter(::isHlsGdSource).map { it.id }
+        val plCatIds = loadPolishCategoryIds(sourceIds).filter { it !in disabledCats }
+        val candidates = ArrayList<NuvioChannel>(60)
+        val seenIds = HashSet<Long>(60)
         db.useReaderConnection { conn ->
-            val sql = buildString {
-                append(
-                    """
-                    SELECT t.id, t.sourceId, t.categoryId, t.name, t.logoUrl, t.streamUrl,
-                           t.epgChannelId, t.number, t.catchup, t.catchupDays, t.catchupSource, t.catchupType,
-                           c.name AS catName
-                    FROM channels t
-                    LEFT JOIN categories c ON c.id = t.categoryId
-                    WHERE t.sourceId IN ($idsPlaceholder)
-                      AND t.catchup = 1
-                      AND t.epgChannelId IS NOT NULL AND t.epgChannelId != ''
-                      AND EXISTS (
-                          SELECT 1 FROM epg_programmes e
-                          WHERE e.epgChannelId = LOWER(t.epgChannelId)
-                            AND e.startMs >= ? AND e.startMs < ? AND e.stopMs <= ?
-                      )
-                    """.trimIndent(),
-                )
-                if (disabledCats.isNotEmpty()) {
-                    append(" AND (t.categoryId IS NULL OR t.categoryId NOT IN (")
-                        .append(disabledCats.take(300).joinToString(",")).append("))")
-                }
-                if (hiddenChannels.isNotEmpty()) {
-                    append(" AND t.id NOT IN (").append(hiddenChannels.take(300).joinToString(",")).append(")")
-                }
-                if (!adult) {
-                    append(" AND (c.name IS NULL OR (LOWER(c.name) NOT LIKE '%xxx%' AND LOWER(c.name) NOT LIKE '%18+%' AND LOWER(c.name) NOT LIKE '%adult%'))")
-                }
-                if (tidy) {
+            suspend fun collectCandidates(whereClause: String, orderByClause: String, fetchLimit: Int) {
+                if (candidates.size >= 60) return
+                val sql = buildString {
                     append(
                         """
-                         AND NOT EXISTS (
-                            SELECT 1 FROM ext_member em
-                            JOIN ext_group eg ON eg.group_id = em.group_id
-                            WHERE em.media_type = 'LIVE' AND em.item_id = t.id AND eg.primary_item_id != t.id
-                        )
+                        SELECT t.id, t.sourceId, t.categoryId, t.name, t.logoUrl, t.streamUrl,
+                               t.epgChannelId, t.number, t.catchup, t.catchupDays, t.catchupSource, t.catchupType,
+                               c.name AS catName
+                        FROM channels t
+                        LEFT JOIN categories c ON c.id = t.categoryId
+                        WHERE $whereClause AND t.catchup = 1
                         """.trimIndent(),
                     )
+                    appendChannelFilters(disabledCats, hiddenChannels, adult, tidy)
+                    if (orderByClause.isNotBlank()) append(" ").append(orderByClause)
+                    append(" LIMIT ?")
                 }
-                append(" ORDER BY CASE WHEN LOWER(t.streamUrl) LIKE '%hls.gd%' THEN 0 WHEN LOWER(t.name) LIKE '%pl%' THEN 1 ELSE 2 END, t.catchupDays DESC, t.id ASC LIMIT ?")
+                conn.usePrepared(sql) { stmt ->
+                    stmt.bindLong(1, fetchLimit.toLong())
+                    while (stmt.step()) {
+                        val ch = mapChannelRow(stmt, srcNames)
+                        channelRamMemo[ch.id] = ch
+                        if (seenIds.add(ch.id)) candidates.add(ch)
+                    }
+                }
             }
-            conn.usePrepared(sql) { stmt ->
-                stmt.bindLong(1, fromBound)
-                stmt.bindLong(2, nowMs)
-                stmt.bindLong(3, nowMs)
-                stmt.bindLong(4, limit.toLong())
-                while (stmt.step()) {
-                    out.add(mapChannelRow(stmt, srcNames))
-                }
+            if (hlsIds.isNotEmpty()) {
+                collectCandidates("t.sourceId IN (${hlsIds.joinToString(",")})", "ORDER BY t.sortOrder ASC, t.name ASC", 40)
+            }
+            if (candidates.size < 60 && plCatIds.isNotEmpty()) {
+                collectCandidates("t.categoryId IN (${plCatIds.take(300).joinToString(",")})", "ORDER BY t.sortOrder ASC, t.name ASC", 40)
+            }
+            if (candidates.size < 40) {
+                collectCandidates("t.sourceId IN (${sourceIds.joinToString(",")})", "", 40)
+            }
+        }
+        val out = ArrayList<NuvioChannel>(limit)
+        val fromBound = nowMs - 16L * 3_600_000L
+        for (ch in candidates) {
+            val progs = loadGuideRow(ch, fromBound, nowMs, withDescription = false)
+            if (progs.any { it.isPastAt(nowMs) }) {
+                out.add(ch)
+                if (out.size >= limit) break
             }
         }
         out

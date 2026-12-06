@@ -13,6 +13,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import pl.iptv.owntv.ext.automation.ExtUiBenchBus
@@ -129,6 +130,7 @@ fun NuvioIptvHost(
                 resolvedArchiveUrl = url,
                 startOffsetMs = resumeOffsetMs,
             )
+            ExtUiBenchBus.recordMetric("play_catchup_launched_ms", 0L, "ch=${targetCh.displayName} prog=${targetProg.title}")
             dest = NuvioDest.PLAYER
         }
     }
@@ -150,52 +152,58 @@ fun NuvioIptvHost(
 
     // Szyna automatyzacji ADB (`UI_GOTO`, `UI_BENCH_DUMP`) dla weryfikacji na JMGO.
     LaunchedEffect(Unit) {
+        var uiGotoJob: Job? = null
         ExtUiBenchBus.commands.collect { cmd ->
             when (cmd.type) {
-                "UI_GOTO" -> when (cmd.screen) {
-                    "GUIDE" -> {
-                        if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
-                        dest = NuvioDest.GUIDE
-                    }
-                    "DISCOVER" -> {
-                        bridge.stopPreview()
-                        if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
-                        dest = NuvioDest.DISCOVER
-                    }
-                    "SEARCH" -> {
-                        bridge.stopPreview()
-                        if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
-                        searchSeedQuery = cmd.query
-                        dest = NuvioDest.SEARCH
-                    }
-                    "RECENTS" -> {
-                        bridge.stopPreview()
-                        if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
-                        dest = NuvioDest.RECENTS
-                    }
-                    "SETTINGS" -> {
-                        bridge.stopPreview()
-                        if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
-                        dest = NuvioDest.SETTINGS
-                    }
-                    "PLAY_LIVE" -> {
-                        val srcs = repo.activeSources().map { it.id }
-                        val ch = if (cmd.channelId > 0L) repo.getChannel(cmd.channelId)
-                        else repo.loadChannelsWindow(srcs, limit = 10).firstOrNull()
-                        if (ch != null) launchLive(ch)
-                    }
-                    "PLAY_CATCHUP" -> {
-                        val srcs = repo.activeSources().map { it.id }
-                        val now = System.currentTimeMillis()
-                        val candidates = if (cmd.channelId > 0L) listOfNotNull(repo.getChannel(cmd.channelId))
-                        else repo.loadCatchupChannelsWithEpg(srcs, nowMs = now, limit = 20)
-                        for (ch in candidates) {
-                            val progs = repo.loadGuideRow(ch, now - 16L * 3_600_000L, now, withDescription = false)
-                            val past = progs.lastOrNull { it.isPastAt(now) }
-                            if (past != null) {
-                                ExtUiBenchBus.recordMetric("play_catchup_selected_ms", 0L, "ch=${ch.displayName} prog=${past.title}")
-                                launchArchive(ch, past, 0L)
-                                break
+                "UI_GOTO" -> {
+                    uiGotoJob?.cancel()
+                    uiGotoJob = launch {
+                        when (cmd.screen) {
+                            "GUIDE" -> {
+                                if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
+                                dest = NuvioDest.GUIDE
+                            }
+                            "DISCOVER" -> {
+                                bridge.stopPreview()
+                                if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
+                                dest = NuvioDest.DISCOVER
+                            }
+                            "SEARCH" -> {
+                                bridge.stopPreview()
+                                if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
+                                searchSeedQuery = cmd.query
+                                dest = NuvioDest.SEARCH
+                            }
+                            "RECENTS" -> {
+                                bridge.stopPreview()
+                                if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
+                                dest = NuvioDest.RECENTS
+                            }
+                            "SETTINGS" -> {
+                                bridge.stopPreview()
+                                if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
+                                dest = NuvioDest.SETTINGS
+                            }
+                            "PLAY_LIVE" -> {
+                                val srcs = repo.activeSources().map { it.id }
+                                val ch = if (cmd.channelId > 0L) repo.getChannel(cmd.channelId)
+                                else repo.loadChannelsWindow(srcs, limit = 10).firstOrNull()
+                                if (ch != null) launchLive(ch)
+                            }
+                            "PLAY_CATCHUP" -> {
+                                val srcs = repo.activeSources().map { it.id }
+                                val now = System.currentTimeMillis()
+                                val candidates = if (cmd.channelId > 0L) listOfNotNull(repo.getChannel(cmd.channelId))
+                                else repo.loadCatchupChannelsWithEpg(srcs, nowMs = now, limit = 3)
+                                for (ch in candidates) {
+                                    val progs = repo.loadGuideRow(ch, now - 16L * 3_600_000L, now, withDescription = false)
+                                    val past = progs.lastOrNull { it.isPastAt(now) }
+                                    if (past != null) {
+                                        ExtUiBenchBus.recordMetric("play_catchup_selected_ms", 0L, "ch=${ch.displayName} prog=${past.title}")
+                                        launchArchive(ch, past, 0L)
+                                        break
+                                    }
+                                }
                             }
                         }
                     }

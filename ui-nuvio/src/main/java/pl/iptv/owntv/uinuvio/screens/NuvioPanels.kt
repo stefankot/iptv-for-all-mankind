@@ -345,7 +345,7 @@ fun NuvioChannelFiltersPanel(
                     val enabled = cat.id !in disabledIds
                     NuvioListRow(
                         label = cat.name,
-                        count = cat.channelCount.toString(),
+                        count = if (cat.channelCount > 0) cat.channelCount.toString() else "",
                         kind = NuvioRowKind.Setting,
                         trailing = if (enabled) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
                         onClick = { onToggleCategory(cat.id) },
