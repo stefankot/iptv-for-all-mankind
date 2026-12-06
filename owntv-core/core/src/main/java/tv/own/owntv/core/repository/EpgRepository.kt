@@ -130,8 +130,6 @@ class EpgRepository(
             channelDao.allEpgChannelIds().forEach { ids.add(it) } // already lower+trim from SQL
         } catch (c: CancellationException) {
             throw c
-        } catch (e: NoProgrammesInWindowException) {
-            throw e
         } catch (e: Exception) {
             Log.w("EpgRepository", "Unable to read channel EPG ids — using unfiltered guide sync", e)
         }
@@ -337,7 +335,9 @@ class EpgRepository(
         // Null = couldn't determine any ids → don't filter (never reduce the guide to empty).
         val needed = neededEpgIds()
         Log.d("EpgRepository", "EPG channel filter sourceId=$storeId ids=${needed?.size ?: 0} active=${needed != null}")
-        val chunkSize = if (freshSource) BulkInsertHelper.CHUNK_FRESH else BulkInsertHelper.CHUNK
+        val defaultChunk = if (freshSource) BulkInsertHelper.CHUNK_FRESH else BulkInsertHelper.CHUNK
+        val chunkSize = tv.own.owntv.core.ext.ExtHooks.sync.batchSize(freshSource, defaultChunk)
+        val skipDiskCache = tv.own.owntv.core.ext.ExtHooks.http.skipUncompressedEpgCache(context)
         val channels = LinkedHashMap<String, EpgChannelEntity>()
         val channelsWithProgrammes = HashSet<String>()
         val buffer = ArrayList<EpgProgrammeEntity>(chunkSize)
@@ -396,10 +396,12 @@ class EpgRepository(
                 eligible = globallyEmpty,
                 ftsOnly = false,
             ) {
+                val streamTransform: (java.io.InputStream, java.io.OutputStream) -> java.io.InputStream =
+                    { input, out -> if (skipDiskCache) input else TeeInputStream(input, out) }
                 tmpFile.outputStream().use { out ->
                     http.get(url, userAgent, maxAttempts = EPG_DOWNLOAD_ATTEMPTS) { input ->
                         XmltvParser.parse(
-                            TeeInputStream(input, out),
+                            streamTransform(input, out),
                             onChannel = { id, name, icon ->
                                 // Ids are stored normalized (trim+lowercase) so guide lookups can use the
                                 // (epgChannelId, startMs) index directly — XMLTV ids often differ from the
@@ -492,6 +494,9 @@ class EpgRepository(
             }
         } catch (c: CancellationException) {
             throw c
+        } catch (_: HttpClient.HttpNotModifiedException) {
+            Log.i("EpgRepository", "EPG 304 Not Modified sourceId=$storeId — reusing existing rows")
+            return@withContext 0
         } catch (e: NoProgrammesInWindowException) {
             throw e
         } catch (e: Exception) {
@@ -542,6 +547,7 @@ class EpgRepository(
         // are left for EpgDedupe, which hides them on read as it always has.
         pruneMs = SystemClock.elapsedRealtime() - parsedAt
         ensureEpgIndexes() // new/refreshed EPG → make sure the Guide read-index exists (no-op if already there)
+        tv.own.owntv.core.ext.ExtHooks.epg.onEpgSynced(storeId)
         val analyzeStartedAt = SystemClock.elapsedRealtime()
         runCatching { bulkInsertHelper.analyzeTables("epg_programmes", "epg_channels") }
             .onSuccess {

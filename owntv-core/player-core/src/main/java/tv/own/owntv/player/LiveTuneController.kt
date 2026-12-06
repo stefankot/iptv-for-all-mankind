@@ -207,6 +207,7 @@ class LiveTuneController(
      * rung reuses it and only later rungs mint again.
      */
     suspend fun start(channel: ChannelEntity, source: SourceEntity?, resolved: String? = null) {
+        tv.own.owntv.core.ext.ExtHooks.memory.setPlaybackActive(true)
         previewJob?.cancel()
         cancelLadderJobs()
         val token = ++tuneToken
@@ -417,6 +418,7 @@ class LiveTuneController(
 
     /** Stop everything: both engines, every watcher. */
     fun stop() {
+        tv.own.owntv.core.ext.ExtHooks.memory.setPlaybackActive(false)
         cancelTune()
         releaseForArchive()
         engines.mpvStop()
@@ -979,6 +981,14 @@ class LiveTuneController(
     /** Put the failure on screen: a stream that delivers no segment produces no frame AND no error, so
      *  the honest answer is written by whoever decided to stop trying — on the engine the HUD reads. */
     private fun abandon(channel: ChannelEntity, detail: String) {
+        val code = Regex("""HTTP\s+(\d{3})""").find(detail)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        when (tv.own.owntv.core.ext.ExtHooks.archiveFailover.onStreamError(channel.id, code, attempt = 1)) {
+            tv.own.owntv.core.ext.ExtHooks.FailoverAction.RELOAD_ONCE_700MS -> {
+                scope.launch { delay(700L); tune(channel) }
+                return
+            }
+            else -> Unit
+        }
         val reason = "'${channel.name}': $detail"
         if (_liveOnExo.value) engines.exoAbandon(reason) else engines.mpvAbandon(reason)
     }

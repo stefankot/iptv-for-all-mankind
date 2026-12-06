@@ -52,12 +52,22 @@ internal class XtreamSyncer(
             // The zone its timeshift `start` is written in — catch-up's Automatic time zone.
             support.sourceDao.updateServerTimeZone(s.id, details.serverTimeZone)
         }
-        val semaphore = Semaphore(PHASE_CONCURRENCY)
-        Log.i(TAG, "Xtream sync scheduling sourceId=${s.id} contentTypes=$contentTypes concurrency=$PHASE_CONCURRENCY hlsSupported=${details?.hlsSupported} maxConnections=${details?.maxConnections} serverTimeZone=${details?.serverTimeZone}")
+        val concurrency = tv.own.owntv.core.ext.ExtHooks.sync.phaseConcurrency().coerceIn(1, 3)
+        val semaphore = Semaphore(concurrency)
+        Log.i(TAG, "Xtream sync scheduling sourceId=${s.id} contentTypes=$contentTypes concurrency=$concurrency hlsSupported=${details?.hlsSupported} maxConnections=${details?.maxConnections} serverTimeZone=${details?.serverTimeZone}")
         coroutineScope {
-            if (contentTypes.live) async { semaphore.withPermit { syncLive(s, progress, stats) } }
-            if (contentTypes.movies) async { semaphore.withPermit { syncMovies(s, progress, stats) } }
-            if (contentTypes.series) async { semaphore.withPermit { syncSeries(s, progress, stats) } }
+            if (contentTypes.live) {
+                val j = async { semaphore.withPermit { syncLive(s, progress, stats) } }
+                if (concurrency == 1) j.await()
+            }
+            if (contentTypes.series) {
+                val j = async { semaphore.withPermit { syncSeries(s, progress, stats) } }
+                if (concurrency == 1) j.await()
+            }
+            if (contentTypes.movies) {
+                val j = async { semaphore.withPermit { syncMovies(s, progress, stats) } }
+                if (concurrency == 1) j.await()
+            }
         }
     }
 
@@ -271,7 +281,8 @@ internal class XtreamSyncer(
         ) {
             val bulkStart = SystemClock.elapsedRealtime()
             Log.i(TAG, "$label bulk start sourceId=${s.id}")
-            val chunkSize = if (freshSource) BulkInsertHelper.CHUNK_FRESH else BulkInsertHelper.CHUNK
+            val defaultChunk = if (freshSource) BulkInsertHelper.CHUNK_FRESH else BulkInsertHelper.CHUNK
+            val chunkSize = tv.own.owntv.core.ext.ExtHooks.sync.batchSize(freshSource, defaultChunk)
             done = bulkOrFallback(label) {
                 support.chunked<T, Boolean>(ctx, p.phase, label, progress, insertFn, total, remoteIds, p.adapter.remoteIdOf, chunkSize) { add ->
                     streams.bulk(add)

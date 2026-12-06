@@ -1,0 +1,86 @@
+{
+  "app_id": "pl.iptv.owntv",
+  "base_tag": "upstream-base",
+  "base_sources": [
+    {
+      "name": "OwnTV",
+      "repo": "https://github.com/ahXN00/OwnTV",
+      "commit_or_ref": "v5.2.3+ (cand-b-owntv base commit 61ef7d6 / local upstream-base 3372050)",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "OwnTV_Core",
+      "repo": "https://github.com/ahXN00/OwnTV_Core",
+      "commit_or_ref": "3edf94b",
+      "license": "GPL-3.0"
+    }
+  ],
+  "reference_donors_used_in_ext": [
+    {
+      "name": "fijerena",
+      "mechanism": "Sequential SQLite sync locking & staging diff pattern (P2/P3)",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "name": "ReSeq",
+      "mechanism": "Live-first phase ordering & incremental FTS4 ext_epg_fts delta indexing + placeholder filtering (P7)",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "NuvioTV-Lite",
+      "mechanism": "Physical-RAM memory classification ignoring largeHeap (P6)",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "Reshaped / NuvioFork",
+      "mechanism": "/proc/pressure/memory PSI fallback monitor & Google Drive sidecar sync adapter (P6/backup)",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "NuvioPlusIPTV",
+      "mechanism": "BoundedGuideCache (<=8 MiB) + 1x auto-reload 700ms on 502 & immediate 404 failover (P4/S5)",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "strix",
+      "mechanism": "Keyset (sort_key, id) PagingSource avoiding OFFSET scans (P1)",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "plasma",
+      "mechanism": "Shared 8 MiB ring buffer StreamHubBridge for simultaneous watch + record/timeshift (P8)",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "name": "opentv",
+      "mechanism": "Growing TS recording reader for EOF-tolerant progressive playback",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "name": "ultra-tv",
+      "mechanism": "Conditional HTTP ETag/304 caching & +1/+2 EPG channel schedule borrowing",
+      "license": "MIT"
+    },
+    {
+      "name": "ottplay-android",
+      "mechanism": "AndroidKeyStore AES-256-GCM credential vault & HTTP 404/405/501/502 refresh guard (P12)",
+      "license": "MIT"
+    },
+    {
+      "name": "XtreamlyTV",
+      "mechanism": "Per-category selective sync filter state (P10)",
+      "license": "MIT"
+    },
+    {
+      "name": "clubTivi",
+      "mechanism": "Persistent ext_failover_groups / ext_failover_group_channels schema (P5)",
+      "license": "Apache-2.0"
+    }
+  ],
+  "forbidden_sources_verified_excluded": [
+    "Lumora (non-commercial — concept only, zero code copied)",
+    "StreamVault-IPTV (non-commercial — concept only, zero code copied)",
+    "crispy-tivi (non-commercial — concept only, zero code copied)",
+    "ChuchPlayer (no license — zero code copied)"
+  ]
+}

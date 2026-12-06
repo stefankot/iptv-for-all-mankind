@@ -88,51 +88,42 @@ class GuideReader(
     ): List<EpgProgrammeEntity> = withContext(Dispatchers.IO) {
         val startedAt = SystemClock.elapsedRealtime()
         val epgKey = epgKeyOf(channel, cust)
-        val shift = EpgShift.minutesFor(cust, channel, globalShiftMinutes)
-        val read: suspend (String, Long, Long) -> List<EpgProgrammeEntity> =
-            if (withText) epgDao::programmesForChannel else epgDao::programmeSummariesForChannel
-        val stored = when {
-            epgKey == null -> emptyList()
-            shift == 0 -> read(epgKey, from, to)
-            else -> read(epgKey, EpgShift.toStored(from, shift), EpgShift.toStored(to, shift))
-                .map { EpgShift.apply(it, shift) }
-        }
-        if (stored.isNotEmpty()) {
-            val collapsed = epgSourceStore.priority().resolve(stored)
-            // Stored rows that stop before now — a feed not refreshed, or a catch-up channel's past
-            // filled in from its archive up to the last finished programme — leave the rest of the
-            // window to the provider's short EPG, as an empty window does below. Only its rows after
-            // the stored ones are added, so the two never overlap.
-            val storedEnd = collapsed.maxOf { it.stopMs }
-            val tail = if (storedEnd < System.currentTimeMillis() && storedEnd < to) {
-                liveEpgReader.providerProgrammes(channel, cust, globalShiftMinutes)
-                    .filter { it.startMs >= storedEnd && it.stopMs > from && it.startMs < to }
-            } else {
-                emptyList()
+        tv.own.owntv.core.ext.ExtHooks.epg.cachedGuideRow(channel, epgKey, from, to, withText) {
+            val shift = EpgShift.minutesFor(cust, channel, globalShiftMinutes)
+            val read: suspend (String, Long, Long) -> List<EpgProgrammeEntity> =
+                if (withText) epgDao::programmesForChannel else epgDao::programmeSummariesForChannel
+            val stored = when {
+                epgKey == null -> emptyList()
+                shift == 0 -> read(epgKey, from, to)
+                else -> read(epgKey, EpgShift.toStored(from, shift), EpgShift.toStored(to, shift))
+                    .map { EpgShift.apply(it, shift) }
             }
-            CorePerf.log {
-                "guide_row source=stored channelId=${channel.id} key=$epgKey shift=$shift " +
-                    "rows=${stored.size} collapsed=${collapsed.size} providerTail=${tail.size} " +
-                    "totalMs=${SystemClock.elapsedRealtime() - startedAt}"
-            }
-            return@withContext if (tail.isEmpty()) collapsed else collapsed + tail
-        }
-        // Nothing stored for this channel in this window. That is not the same as nothing being on:
-        // the bulk guide can simply stop — a feed that ends at midnight leaves today's daytime blank —
-        // and the provider's own short-EPG endpoint answers for exactly that gap. It is what the
-        // preview pane has always fallen back to, and the grid drawing a row of nothing beside a
-        // preview listing programmes is the contradiction this removes.
-        //
-        // Only the part of it inside the asked-for window is returned, so a row never draws outside
-        // the time it was asked about.
-        liveEpgReader.providerProgrammes(channel, cust, globalShiftMinutes)
-            .filter { it.stopMs > from && it.startMs < to }
-            .also { rows ->
-                CorePerf.log {
-                    "guide_row source=provider channelId=${channel.id} key=$epgKey shift=$shift " +
-                        "rows=${rows.size} totalMs=${SystemClock.elapsedRealtime() - startedAt}"
+            if (stored.isNotEmpty()) {
+                val collapsed = epgSourceStore.priority().resolve(stored)
+                val storedEnd = collapsed.maxOf { it.stopMs }
+                val tail = if (storedEnd < System.currentTimeMillis() && storedEnd < to) {
+                    liveEpgReader.providerProgrammes(channel, cust, globalShiftMinutes)
+                        .filter { it.startMs >= storedEnd && it.stopMs > from && it.startMs < to }
+                } else {
+                    emptyList()
                 }
+                CorePerf.log {
+                    "guide_row source=stored channelId=${channel.id} key=$epgKey shift=$shift " +
+                        "rows=${stored.size} collapsed=${collapsed.size} providerTail=${tail.size} " +
+                        "totalMs=${SystemClock.elapsedRealtime() - startedAt}"
+                }
+                if (tail.isEmpty()) collapsed else collapsed + tail
+            } else {
+                liveEpgReader.providerProgrammes(channel, cust, globalShiftMinutes)
+                    .filter { it.stopMs > from && it.startMs < to }
+                    .also { rows ->
+                        CorePerf.log {
+                            "guide_row source=provider channelId=${channel.id} key=$epgKey shift=$shift " +
+                                "rows=${rows.size} totalMs=${SystemClock.elapsedRealtime() - startedAt}"
+                        }
+                    }
             }
+        }
     }
 
     /**

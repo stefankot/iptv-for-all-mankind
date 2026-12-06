@@ -1,0 +1,1 @@
+-keep class pl.iptv.owntv.ext.** { *; }

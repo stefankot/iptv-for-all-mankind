@@ -168,12 +168,10 @@ class SearchReader(
         // still finds its rows; the exact window is applied after the shift, on the user's clock. The
         // slack stays small: rows that ended before it would use up [PROGRAMME_ROWS] and push out what
         // is on now.
-        val rows = epgDao.searchTitles(
-            query,
-            now - PROGRAMME_SHIFT_SLACK_MS,
-            now + PROGRAMME_HORIZON_MS + PROGRAMME_SHIFT_SLACK_MS,
-            PROGRAMME_ROWS,
-        )
+        val ftsFrom = now - PROGRAMME_SHIFT_SLACK_MS
+        val ftsTo = now + PROGRAMME_HORIZON_MS + PROGRAMME_SHIFT_SLACK_MS
+        val rows = tv.own.owntv.core.ext.ExtHooks.epg.searchEpgFts(query, ftsFrom, ftsTo, PROGRAMME_ROWS)
+            ?: epgDao.searchTitles(query, ftsFrom, ftsTo, PROGRAMME_ROWS)
         if (rows.isEmpty()) return emptyList()
         val byKey = rows.groupBy { it.epgChannelId }
         val keys = byKey.keys.toList()

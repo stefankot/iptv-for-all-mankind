@@ -25,6 +25,9 @@ class HttpClient(private val client: OkHttpClient) {
     /** Non-2xx response. Thrown before the body block runs, so retrying it never re-emits parsed items. */
     class HttpStatusException(val code: Int, message: String) : IOException(message)
 
+    /** HTTP 304 Not Modified returned when conditional ETag / Last-Modified cache matches. */
+    class HttpNotModifiedException : IOException("HTTP 304 Not Modified")
+
     suspend fun <T> get(
         url: String,
         userAgent: String? = null,
@@ -40,6 +43,7 @@ class HttpClient(private val client: OkHttpClient) {
             // Caller-supplied identity headers (today: the metadata Worker's x-owntv-key / x-owntv-client).
             // Blank values are dropped so an unconfigured build never sends an empty header.
             .apply { headers.forEach { (name, value) -> if (value.isNotBlank()) header(name, value) } }
+            .apply { tv.own.owntv.core.ext.ExtHooks.http.beforeRequest(url, this) }
             .build()
 
         val coroutineContext = currentCoroutineContext()
@@ -59,6 +63,13 @@ class HttpClient(private val client: OkHttpClient) {
                 call.execute().use { response ->
                     responseReceived = true
                     val headersAt = SystemClock.elapsedRealtime()
+                    tv.own.owntv.core.ext.ExtHooks.http.onResponse(
+                        url,
+                        response.code,
+                        response.header("ETag"),
+                        response.header("Last-Modified"),
+                    )
+                    if (response.code == 304) throw HttpNotModifiedException()
                     if (!response.isSuccessful) throw HttpStatusException(response.code, "HTTP ${response.code} for ${redactUrl(url)}")
                     val body = response.body
                     val totalBytes = body.contentLength().takeIf { it >= 0 }

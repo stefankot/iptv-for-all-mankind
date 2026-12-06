@@ -132,3 +132,7 @@ dependencies {
     testImplementation(libs.androidx.media3.test.utils)
     testImplementation(libs.androidx.media3.test.utils.robolectric)
 }
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+    compilerOptions.freeCompilerArgs.add("-Xbackend-threads=1")
+}

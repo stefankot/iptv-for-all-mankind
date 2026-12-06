@@ -40,7 +40,8 @@ class BulkInsertHelper(
         // OUTSIDE the lock, so concurrent syncs fetch/parse/insert in parallel.
         stateMutex.withLock {
             val state = tableStates.getOrPut(table) { TableBulkState() }
-            if (eligible && state.dropped == null && tableIsEmpty(table)) {
+            val allowNonEmpty = tv.own.owntv.core.ext.ExtHooks.sync.allowNonEmptyBulkDrop()
+            if ((eligible || allowNonEmpty) && state.dropped == null && (allowNonEmpty || tableIsEmpty(table))) {
                 state.dropped = dropIndexesForBulkInsert(table, ftsTable)
                 state.ftsOnly = ftsOnly
             }
@@ -85,7 +86,13 @@ class BulkInsertHelper(
 
         val indexSqls = mutableListOf<String>()
         var triggerSql: String? = null
+        var maxRowIdBefore = 0L
         db.useWriterConnection { connection ->
+            if (ftsTable != null) {
+                maxRowIdBefore = connection.usePrepared("SELECT COALESCE(MAX(rowid), 0) FROM `$table`") {
+                    if (it.step()) it.getLong(0) else 0L
+                }
+            }
             // Collect first, drop second. The statement is reading sqlite_master while DROP INDEX
             // mutates it, and stepping a cursor over a catalogue being rewritten underneath is the
             // kind of thing that works until it does not.
@@ -113,8 +120,8 @@ class BulkInsertHelper(
             }
         }
 
-        Log.i(TAG, "Dropped ${indexSqls.size} indexes${if (triggerSql != null) " + FTS trigger" else ""} on $table for bulk insert")
-        return BulkIndexState(table, ftsTable, indexSqls, triggerSql)
+        Log.i(TAG, "Dropped ${indexSqls.size} indexes${if (triggerSql != null) " + FTS trigger" else ""} on $table for bulk insert (maxRowIdBefore=$maxRowIdBefore)")
+        return BulkIndexState(table, ftsTable, indexSqls, triggerSql, maxRowIdBefore)
     }
 
     private suspend fun restoreIndexes(state: BulkIndexState, ftsOnly: Boolean = false) {
@@ -128,7 +135,13 @@ class BulkInsertHelper(
                 canonical.forEach { connection.execSQL(it) }
             }
             if (state.ftsTable != null) {
-                connection.execSQL("INSERT INTO `${state.ftsTable}`(`${state.ftsTable}`) VALUES('rebuild')")
+                if (state.maxRowIdBefore > 0L) {
+                    connection.execSQL(
+                        "INSERT INTO `${state.ftsTable}`(docid, `name`) SELECT rowid, `name` FROM `${state.table}` WHERE rowid > ${state.maxRowIdBefore}",
+                    )
+                } else {
+                    connection.execSQL("INSERT INTO `${state.ftsTable}`(`${state.ftsTable}`) VALUES('rebuild')")
+                }
             }
             if (state.triggerSql != null) connection.execSQL(state.triggerSql)
         }
@@ -161,6 +174,7 @@ class BulkInsertHelper(
         val ftsTable: String?,
         val indexCreateSqls: List<String>,
         val triggerSql: String?,
+        val maxRowIdBefore: Long = 0L,
     )
 
     /**

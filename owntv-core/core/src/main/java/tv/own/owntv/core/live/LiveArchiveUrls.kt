@@ -28,18 +28,20 @@ class LiveArchiveUrls(
      * programme gets is [tv.own.owntv.core.epg.CatchupUrl.forSource]'s rule, shared with the Guide.
      */
     suspend fun forProgramme(ch: ChannelEntity, programme: EpgProgrammeEntity): String? =
-        withContext(Dispatchers.IO) {
-            val source = sourceDao.getById(ch.sourceId) ?: return@withContext null
-            // Stalker archive URLs are minted per-play via create_link; the others
-            // are pure string templates handled by CatchupUrl.
-            if (source.type == SourceType.STALKER) {
-                ch.remoteId?.let { rid ->
-                    runCatching { streamUrlResolver.resolveCatchup(source, rid, programme.startMs, programme.stopMs) }
-                        .onFailure { Log.w(LOG_TAG, "Stalker catch-up resolve failed channelId=${ch.id}", it) }
-                        .getOrNull()
+        tv.own.owntv.core.ext.ExtHooks.archiveFailover.resolvePreferredArchiveUrl(ch, programme) {
+            withContext(Dispatchers.IO) {
+                val source = sourceDao.getById(ch.sourceId) ?: return@withContext null
+                // Stalker archive URLs are minted per-play via create_link; the others
+                // are pure string templates handled by CatchupUrl.
+                if (source.type == SourceType.STALKER) {
+                    ch.remoteId?.let { rid ->
+                        runCatching { streamUrlResolver.resolveCatchup(source, rid, programme.startMs, programme.stopMs) }
+                            .onFailure { Log.w(LOG_TAG, "Stalker catch-up resolve failed channelId=${ch.id}", it) }
+                            .getOrNull()
+                    }
+                } else {
+                    tv.own.owntv.core.epg.CatchupUrl.forSource(ch, programme, source, settings.resolveCatchupTimeZone(source), xtreamClient)
                 }
-            } else {
-                tv.own.owntv.core.epg.CatchupUrl.forSource(ch, programme, source, settings.resolveCatchupTimeZone(source), xtreamClient)
             }
         }
 

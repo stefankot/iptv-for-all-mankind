@@ -52,6 +52,7 @@ data class PlayerBudget(
         fun of(context: Context): PlayerBudget = cached ?: compute(context).also { cached = it }
 
         private fun compute(context: Context): PlayerBudget {
+            tv.own.owntv.core.ext.ExtHooks.memory.computePlayerBudget(context)?.let { return it }
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
             val totalGb = info.totalMem / (1024.0 * 1024.0 * 1024.0)

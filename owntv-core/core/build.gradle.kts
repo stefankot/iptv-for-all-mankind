@@ -259,3 +259,7 @@ dependencies {
     // The runner named in `testInstrumentationRunner` above. Not transitive from androidx.test.ext.
     androidTestImplementation(libs.androidx.test.runner)
 }
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+    compilerOptions.freeCompilerArgs.add("-Xbackend-threads=1")
+}

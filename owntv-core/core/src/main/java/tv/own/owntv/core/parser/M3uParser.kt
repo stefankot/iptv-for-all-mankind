@@ -129,6 +129,12 @@ class M3uParser {
                 }
 
                 line.startsWith("#") -> {
+                    if (line.startsWith("#EXTGRP:", ignoreCase = true)) {
+                        val grp = line.substringAfter(':').trim().ifEmpty { null }
+                        if (grp != null && pending != null && pending.groupTitle.isNullOrBlank()) {
+                            pending = pending.copy(groupTitle = grp)
+                        }
+                    }
                     // Per-channel HTTP options. Every other directive (e.g. #EXTGRP) is ignored,
                     // and the three prefixes are checked only inside this branch so a playlist without
                     // them pays one startsWith("#") as before.

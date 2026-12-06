@@ -129,8 +129,9 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         startKoin {
             androidLogger(if (BuildConfig.DEBUG) Level.ERROR else Level.NONE)
             androidContext(this@OwnTVApp)
-            modules(coreModule, appModule, databaseModule, dataModule, playerModule)
+            modules(coreModule, appModule, databaseModule, dataModule, playerModule, pl.iptv.owntv.ext.di.extModule)
         }
+        pl.iptv.owntv.ext.di.ExtBootstrap.install(GlobalContext.get())
         Perf.stamp("koin-started")
         // A chosen icon colour ("Later", the first-run pick, a restore) reaches the launcher when the app
         // is next in the background, never while it is on screen.
@@ -201,8 +202,13 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         return ImageLoader.Builder(context)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { imageHttpClient })) }
             .memoryCache {
+                val cap = tv.own.owntv.core.ext.ExtHooks.memory.imageCacheBytes(
+                    this@OwnTVApp,
+                    Runtime.getRuntime().maxMemory(),
+                    lowRam,
+                ) ?: imageMemoryCacheBytes(Runtime.getRuntime().maxMemory(), lowRam)
                 MemoryCache.Builder()
-                    .maxSizeBytes(imageMemoryCacheBytes(Runtime.getRuntime().maxMemory(), lowRam))
+                    .maxSizeBytes(cap)
                     .build()
             }
             // Explicit bounded disk cache: posters/logos survive across sessions instead of

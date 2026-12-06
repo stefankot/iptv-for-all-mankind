@@ -96,6 +96,7 @@ val databaseModule = module {
                     )
                 }
             })
+            .apply { getAll<RoomDatabase.Callback>().forEach { addCallback(it) } }
             .build()
     }
 

@@ -133,11 +133,18 @@ class SyncManager(
                     // BulkInsertHelper itself — a joining sync registers as a writer and index restore
                     // waits for the last writer — so sources fetch/parse/insert fully in parallel here.
                     when (source.type) {
-                        SourceType.XTREAM -> xtreamSyncer.sync(source, progress, stats, effective)
-                        SourceType.M3U -> m3uSyncer.sync(source, progress, stats)
+                        SourceType.XTREAM -> tv.own.owntv.core.ext.ExtHooks.sync.withSerializedSync(source.id) {
+                            xtreamSyncer.sync(source, progress, stats, effective)
+                        }
+                        SourceType.M3U -> tv.own.owntv.core.ext.ExtHooks.sync.withSerializedSync(source.id) {
+                            m3uSyncer.sync(source, progress, stats)
+                        }
                         SourceType.LOCAL_BACKUP -> Unit
-                        SourceType.STALKER -> stalkerSyncer.sync(source, progress, stats, effective)
+                        SourceType.STALKER -> tv.own.owntv.core.ext.ExtHooks.sync.withSerializedSync(source.id) {
+                            stalkerSyncer.sync(source, progress, stats, effective)
+                        }
                     }
+                    tv.own.owntv.core.ext.ExtHooks.sync.onSourceSynced(source.id)
                     // Stamp lastSyncAt only when this pass covered every enabled+constrained section.
                     // A staged partial pass leaves it null; the background remainder worker stamps via
                     // completesInitialSync. Comparing against enabledFor (not enabledOf) keeps M3U
