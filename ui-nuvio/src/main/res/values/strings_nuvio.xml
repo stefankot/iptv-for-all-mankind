@@ -89,6 +89,7 @@
     <string name="nuvio_options_title">Opcje: %1$s</string>
     <string name="nuvio_options_fav_add">Dodaj kanał do ulubionych</string>
     <string name="nuvio_options_fav_remove">Usuń kanał z ulubionych</string>
+    <string name="nuvio_action_close">Zamknij</string>
     <string name="nuvio_options_schedule">Pełna ramówka i archiwum</string>
     <string name="nuvio_options_schedule_sub">Oglądaj minione audycje z catch-up</string>
     <string name="nuvio_options_epg_pick">Dopasuj przewodnik EPG</string>

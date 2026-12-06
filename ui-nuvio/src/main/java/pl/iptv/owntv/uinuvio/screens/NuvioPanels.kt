@@ -734,7 +734,7 @@ fun NuvioTileActionPanel(
             }
             Spacer(Modifier.weight(1f))
             NuvioListRow(
-                label = stringResource(R.string.nuvio_close),
+                label = stringResource(R.string.nuvio_action_close),
                 icon = "close",
                 onClick = onDismiss,
             )
