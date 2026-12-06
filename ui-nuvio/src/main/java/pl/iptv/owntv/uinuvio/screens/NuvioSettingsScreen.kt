@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,6 +37,7 @@ import pl.iptv.owntv.ext.merge.LiveUnionFindMerger
 import pl.iptv.owntv.ext.merge.VodSqlStreamMerger
 import pl.iptv.owntv.ext.player.FailoverAndArchiveRouter
 import pl.iptv.owntv.uinuvio.R
+import pl.iptv.owntv.uinuvio.catchup.NuvioProgrammeMetaResolver
 import pl.iptv.owntv.uinuvio.ds.NuvioButton
 import pl.iptv.owntv.uinuvio.ds.NuvioButtonKind
 import pl.iptv.owntv.uinuvio.ds.NuvioClock
@@ -71,6 +73,7 @@ fun NuvioSettingsScreen(
     liveMerger: LiveUnionFindMerger,
     vodMerger: VodSqlStreamMerger,
     db: OwnTVDatabase,
+    metaResolver: NuvioProgrammeMetaResolver,
     onBack: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenClassicSettings: () -> Unit,
@@ -84,9 +87,13 @@ fun NuvioSettingsScreen(
     val prefs by stateStore.prefs.collectAsStateWithLifecycle()
     var tidyView by remember { mutableStateOf(router.isTidyViewEnabled()) }
     var working by remember { mutableStateOf(false) }
+    var countryOpen by remember { mutableStateOf(false) }
+    var discoverRowsOpen by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var telemetry by remember { mutableStateOf<ExtTelemetryState?>(null) }
     val firstFocus = remember { FocusRequester() }
+
+    BackHandler(onBack = { if (countryOpen) countryOpen = false else onBack() })
 
     LaunchedEffect(refreshTick) {
         telemetry = readExtTelemetry(ctx, db, memoryRegulator)
@@ -96,10 +103,10 @@ fun NuvioSettingsScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize().background(p.bg)) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(p.bg)
             .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space24),
         verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
     ) {
@@ -134,6 +141,11 @@ fun NuvioSettingsScreen(
                     )
                     NuvioText(
                         stringResource(R.string.nuvio_settings_groups_line, t.liveGroups, t.vodGroups),
+                        variant = NuvioTextVariant.BodySmall,
+                        tone = NuvioTone.Secondary,
+                    )
+                    NuvioText(
+                        stringResource(R.string.nuvio_settings_meta_status, metaResolver.tvdbStatus(), metaResolver.tmdbStatus()),
                         variant = NuvioTextVariant.BodySmall,
                         tone = NuvioTone.Secondary,
                     )
@@ -194,6 +206,86 @@ fun NuvioSettingsScreen(
                     trailing = if (prefs.guestMode) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
                     onClick = { stateStore.updatePrefs { it.copy(guestMode = !it.guestMode) } },
                 )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_clean_names),
+                    kind = NuvioRowKind.Setting,
+                    trailing = if (prefs.cleanChannelNames) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                    onClick = { stateStore.updatePrefs { it.copy(cleanChannelNames = !it.cleanChannelNames) } },
+                )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_country_row, prefs.preferredCountry),
+                    icon = "globe",
+                    kind = NuvioRowKind.Setting,
+                    trailing = NuvioTrailing.Chevron,
+                    onClick = { countryOpen = true },
+                )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_auto_follow),
+                    kind = NuvioRowKind.Setting,
+                    trailing = if (prefs.autoFollowShows) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                    onClick = { stateStore.updatePrefs { it.copy(autoFollowShows = !it.autoFollowShows) } },
+                )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_reminders),
+                    kind = NuvioRowKind.Setting,
+                    trailing = if (prefs.remindersEnabled) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                    onClick = { stateStore.updatePrefs { it.copy(remindersEnabled = !it.remindersEnabled) } },
+                )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_live_no_ask),
+                    kind = NuvioRowKind.Setting,
+                    trailing = if (prefs.liveNoAskInArchive) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                    onClick = { stateStore.updatePrefs { it.copy(liveNoAskInArchive = !it.liveNoAskInArchive) } },
+                )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_discover_rows),
+                    icon = "discover",
+                    kind = NuvioRowKind.Setting,
+                    trailing = NuvioTrailing.Chevron,
+                    selected = discoverRowsOpen,
+                    onClick = { discoverRowsOpen = !discoverRowsOpen },
+                )
+            }
+            if (discoverRowsOpen) {
+                val shelfItems = listOf(
+                    "resume" to R.string.nuvio_discover_resume,
+                    "new_eps" to R.string.nuvio_discover_new_eps,
+                    "live" to R.string.nuvio_discover_live,
+                    "evening" to R.string.nuvio_discover_evening,
+                    "archive" to R.string.nuvio_discover_archive,
+                    "followed" to R.string.nuvio_discover_followed,
+                    "fav" to R.string.nuvio_discover_fav,
+                    "mylist" to R.string.nuvio_discover_mylist,
+                )
+                for ((rowKey, titleRes) in shelfItems) {
+                    item(key = "disc_row_$rowKey") {
+                        val visible = rowKey !in prefs.hiddenDiscoverRows
+                        NuvioListRow(
+                            label = stringResource(titleRes),
+                            kind = NuvioRowKind.Tree,
+                            depth = 1,
+                            trailing = if (visible) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                            onClick = {
+                                stateStore.updatePrefs { cur ->
+                                    val nextHidden = if (visible) cur.hiddenDiscoverRows + rowKey else cur.hiddenDiscoverRows - rowKey
+                                    cur.copy(hiddenDiscoverRows = nextHidden)
+                                }
+                            },
+                        )
+                    }
+                }
             }
             item {
                 val destName = stringResource(
@@ -290,6 +382,25 @@ fun NuvioSettingsScreen(
                 )
             }
         }
+    }
+    if (countryOpen) {
+        NuvioCountryPanel(
+            preferredCountry = prefs.preferredCountry,
+            onlyPreferred = prefs.onlyPreferredCountry,
+            onSelectCountry = { code ->
+                stateStore.updatePrefs {
+                    it.copy(
+                        preferredCountry = code,
+                        onlyPreferredCountry = if (code.equals("ALL", true)) false else it.onlyPreferredCountry,
+                    )
+                }
+            },
+            onToggleOnly = {
+                stateStore.updatePrefs { it.copy(onlyPreferredCountry = !it.onlyPreferredCountry) }
+            },
+            onDismiss = { countryOpen = false },
+        )
+    }
     }
 }
 

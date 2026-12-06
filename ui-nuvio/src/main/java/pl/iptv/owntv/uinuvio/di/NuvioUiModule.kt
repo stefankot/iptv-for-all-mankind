@@ -6,6 +6,7 @@ import pl.iptv.owntv.uinuvio.catchup.NuvioAiringRace
 import pl.iptv.owntv.uinuvio.catchup.NuvioArchiveOffer
 import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupDepth
 import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
+import pl.iptv.owntv.uinuvio.catchup.NuvioProgrammeMetaResolver
 import pl.iptv.owntv.uinuvio.engine.NoOpVodMatcher
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioRamGuard
@@ -35,4 +36,5 @@ val uiNuvioModule = module {
     single { NuvioAiringRace(get(), get(), get(), get()) }
     single { NuvioArchiveOffer(get(), get()) }
     single { NuvioCoverResolver(androidContext(), get()) }
+    single { NuvioProgrammeMetaResolver(androidContext(), get()) }
 }

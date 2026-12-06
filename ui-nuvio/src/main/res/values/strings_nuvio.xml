@@ -152,4 +152,73 @@
     <string name="nuvio_a11y_ad">AD</string>
     <string name="nuvio_a11y_sl">SL</string>
     <string name="nuvio_sports_hidden_score">Wynik ukryty (tryb anty-spoilerowy)</string>
+
+    <string name="nuvio_filter_country">Kraj</string>
+    <string name="nuvio_filter_country_val">Kraj: %1$s</string>
+    <string name="nuvio_country_title">Kraj i język kanałów</string>
+    <string name="nuvio_country_sub">Preferowany kraj wyświetlany na górze przewodnika</string>
+    <string name="nuvio_country_all">Wszystkie kraje</string>
+    <string name="nuvio_country_pl">Polska (PL)</string>
+    <string name="nuvio_country_uk">Wielka Brytania (UK)</string>
+    <string name="nuvio_country_us">USA (US)</string>
+    <string name="nuvio_country_de">Niemcy (DE)</string>
+    <string name="nuvio_country_fr">Francja (FR)</string>
+    <string name="nuvio_country_only">Tylko wybrany kraj</string>
+    <string name="nuvio_epg_now">Teraz</string>
+
+    <string name="nuvio_detail_type_series">Serial</string>
+    <string name="nuvio_detail_type_film">Film</string>
+    <string name="nuvio_detail_type_show">Program</string>
+    <string name="nuvio_detail_watch_live">Oglądaj na żywo</string>
+    <string name="nuvio_detail_watch_archive">Oglądaj z archiwum</string>
+    <string name="nuvio_detail_follow">Obserwuj</string>
+    <string name="nuvio_detail_following">Obserwujesz</string>
+    <string name="nuvio_detail_remind">Przypomnij mi</string>
+    <string name="nuvio_detail_reminded">Przypomnienie ✓</string>
+    <string name="nuvio_detail_mark_watched">Oznacz obejrzane</string>
+    <string name="nuvio_detail_mark_unwatched">Oznacz nieobejrzane</string>
+    <string name="nuvio_detail_episodes">Odcinki (Na żywo i Archiwum)</string>
+    <string name="nuvio_detail_episodes_season">Odcinki · Sezon %1$d</string>
+    <string name="nuvio_detail_season_all">Wszystkie</string>
+    <string name="nuvio_detail_season_n">Sezon %1$d</string>
+    <string name="nuvio_detail_cast">Obsada i twórcy</string>
+    <string name="nuvio_detail_director">Reżyseria: %1$s</string>
+    <string name="nuvio_detail_info">Informacje</string>
+    <string name="nuvio_detail_channel">Kanał</string>
+    <string name="nuvio_detail_category">Kategoria</string>
+    <string name="nuvio_detail_airing">Emisja</string>
+    <string name="nuvio_detail_archive">Archiwum</string>
+    <string name="nuvio_detail_source">Źródło metadanych</string>
+    <string name="nuvio_detail_rating">★ %1$.1f/10</string>
+    <string name="nuvio_detail_watched_badge">✓</string>
+
+    <string name="nuvio_reminder_soon">Za chwilę: %1$s · %2$s · %3$s</string>
+    <string name="nuvio_player_audio">Ścieżka dźwiękowa</string>
+    <string name="nuvio_player_miniguide">Szybka lista kanałów</string>
+    <string name="nuvio_player_scrub_hint">OK: skocz · Wstecz: anuluj</string>
+    <string name="nuvio_player_channel_jump">Kanał %1$s</string>
+    <string name="nuvio_player_stream_info">%1$s · %2$s</string>
+    <string name="nuvio_remote_long_dirs">Przytrzymaj wideo: ◄ Od początku · ► Następny · ▲ Lista · ▼ Szczegóły</string>
+
+    <string name="nuvio_discover_evening">Dziś wieczorem (20:00–23:00)</string>
+    <string name="nuvio_discover_new_eps">Nowe i przegapione odcinki</string>
+    <string name="nuvio_discover_followed">Obserwowane programy</string>
+    <string name="nuvio_search_cat_title">Kategorie programów</string>
+    <string name="nuvio_search_cat_film">Film</string>
+    <string name="nuvio_search_cat_series">Serial</string>
+    <string name="nuvio_search_cat_sport">Sport</string>
+    <string name="nuvio_search_cat_doc">Dokument</string>
+    <string name="nuvio_search_cat_news">Fakty</string>
+    <string name="nuvio_search_cat_kids">Dla dzieci</string>
+    <string name="nuvio_search_cat_followed">Obserwowane</string>
+
+    <string name="nuvio_options_epg_none">Bez przewodnika</string>
+    <string name="nuvio_options_epg_now">Teraz: %1$s</string>
+    <string name="nuvio_settings_clean_names">Czyste nazwy kanałów (bez dopisków HD/VIP)</string>
+    <string name="nuvio_settings_auto_follow">Automatycznie obserwuj seriale po 2 odcinkach</string>
+    <string name="nuvio_settings_reminders">Przypomnienia o nadchodzących emisjach</string>
+    <string name="nuvio_settings_live_no_ask">Przełączaj kanały CH± także w trybie archiwum</string>
+    <string name="nuvio_settings_meta_status">Metadane: TVDB (%1$s) · TMDB (%2$s)</string>
+    <string name="nuvio_settings_discover_rows">Widoczność półek w Odkrywaj</string>
+    <string name="nuvio_settings_country_row">Kraj i język przewodnika (%1$s)</string>
 </resources>

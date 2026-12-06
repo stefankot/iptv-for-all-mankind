@@ -52,6 +52,25 @@ class NuvioStateStore(
     private val _searchHistory = MutableStateFlow<List<String>>(emptyList())
     val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
 
+    private val _followedShows = MutableStateFlow<List<NuvioFollowedShow>>(emptyList())
+    val followedShows: StateFlow<List<NuvioFollowedShow>> = _followedShows.asStateFlow()
+
+    private val _dismissedAutoFollow = MutableStateFlow<Set<String>>(emptySet())
+
+    private val _watchRecords = MutableStateFlow<List<NuvioWatchRecord>>(emptyList())
+    val watchRecords: StateFlow<List<NuvioWatchRecord>> = _watchRecords.asStateFlow()
+
+    private val _reminders = MutableStateFlow<List<NuvioReminder>>(emptyList())
+    val reminders: StateFlow<List<NuvioReminder>> = _reminders.asStateFlow()
+
+    private val _lastSearchQuery = MutableStateFlow(prefsSp.getString("last_search_query", "") ?: "")
+    val lastSearchQuery: StateFlow<String> = _lastSearchQuery.asStateFlow()
+
+    private val _returnFocus = MutableStateFlow<NuvioReturnFocus?>(null)
+    val returnFocus: StateFlow<NuvioReturnFocus?> = _returnFocus.asStateFlow()
+
+    private val firedReminderKeys = ConcurrentHashMap.newKeySet<String>()
+
     private val catchupDepthDays = ConcurrentHashMap<Long, Int>()
     private val catchupDepthCheckedAt = ConcurrentHashMap<Long, Long>()
 
@@ -70,6 +89,10 @@ class NuvioStateStore(
             _unavailableUntil.value = readUnavailable()
             _manualEpg.value = readManualEpg()
             _searchHistory.value = readStringList("search_history.json")
+            _followedShows.value = readFollowedShows()
+            _dismissedAutoFollow.value = readStringList("dismissed_follow.json").toSet()
+            _watchRecords.value = readWatchRecords()
+            _reminders.value = readReminders()
             readCatchupDepth()
             loaded = true
         }
@@ -85,6 +108,7 @@ class NuvioStateStore(
         val startName = prefsSp.getString("start_on", NuvioStartDestination.GUIDE.name)
         val startOn = runCatching { NuvioStartDestination.valueOf(startName ?: "GUIDE") }
             .getOrDefault(NuvioStartDestination.GUIDE)
+        val hiddenDiscover = prefsSp.getStringSet("hidden_discover_rows", emptySet())?.toSet().orEmpty()
         return NuvioUiPrefsState(
             nuvioUiEnabled = prefsSp.getBoolean("nuvio_ui_enabled", true),
             startOn = startOn,
@@ -93,6 +117,13 @@ class NuvioStateStore(
             highContrast = prefsSp.getBoolean("high_contrast", false),
             hideSportsScores = prefsSp.getBoolean("hide_sports_scores", false),
             guestMode = prefsSp.getBoolean("guest_mode", false),
+            cleanChannelNames = prefsSp.getBoolean("clean_channel_names", true),
+            preferredCountry = prefsSp.getString("preferred_country", "PL") ?: "PL",
+            onlyPreferredCountry = prefsSp.getBoolean("only_preferred_country", false),
+            autoFollowShows = prefsSp.getBoolean("auto_follow_shows", true),
+            remindersEnabled = prefsSp.getBoolean("reminders_enabled", true),
+            liveNoAskInArchive = prefsSp.getBoolean("live_no_ask_archive", false),
+            hiddenDiscoverRows = hiddenDiscover,
         )
     }
 
@@ -107,6 +138,13 @@ class NuvioStateStore(
             .putBoolean("high_contrast", next.highContrast)
             .putBoolean("hide_sports_scores", next.hideSportsScores)
             .putBoolean("guest_mode", next.guestMode)
+            .putBoolean("clean_channel_names", next.cleanChannelNames)
+            .putString("preferred_country", next.preferredCountry)
+            .putBoolean("only_preferred_country", next.onlyPreferredCountry)
+            .putBoolean("auto_follow_shows", next.autoFollowShows)
+            .putBoolean("reminders_enabled", next.remindersEnabled)
+            .putBoolean("live_no_ask_archive", next.liveNoAskInArchive)
+            .putStringSet("hidden_discover_rows", next.hiddenDiscoverRows)
             .apply()
     }
 
@@ -229,12 +267,222 @@ class NuvioStateStore(
         }
     }
 
+    fun isGuideDisabled(channelId: Long): Boolean {
+        ensureLoaded()
+        return _manualEpg.value[channelId] == MANUAL_EPG_NONE
+    }
+
     fun effectiveEpgId(channel: NuvioChannel): String? {
         val manual = _manualEpg.value[channel.id]
         return when {
             manual == null -> channel.epgChannelId
-            manual.isEmpty() -> null
+            manual == MANUAL_EPG_NONE || manual.isEmpty() -> null
             else -> manual
+        }
+    }
+
+    fun setLastSearchQuery(query: String) {
+        val q = query.trim()
+        _lastSearchQuery.value = q
+        prefsSp.edit().putString("last_search_query", q).apply()
+    }
+
+    fun setReturnFocus(focus: NuvioReturnFocus?) {
+        _returnFocus.value = focus
+    }
+
+    fun saveReturnFocus(
+        screenTag: String,
+        channelId: Long,
+        programmeStartMs: Long,
+        fromRail: Boolean = false,
+    ) {
+        setReturnFocus(
+            NuvioReturnFocus(
+                channelId = channelId,
+                programmeStartMs = programmeStartMs,
+                fromRail = fromRail,
+                screenTag = screenTag,
+            ),
+        )
+    }
+
+    fun consumeReturnFocus(screenTag: String = "GUIDE"): NuvioReturnFocus? {
+        val cur = _returnFocus.value ?: return null
+        if (cur.screenTag != screenTag) return null
+        _returnFocus.value = null
+        return cur
+    }
+
+    fun toggleFollowShow(title: String): Boolean {
+        ensureLoaded()
+        val key = NuvioShowIdentity.normalizeTitle(title)
+        if (key.isEmpty()) return false
+        val displayTitle = NuvioShowIdentity.showDisplayTitle(title)
+        synchronized(lock) {
+            val existing = _followedShows.value.any { it.showKey == key }
+            if (existing) {
+                val next = _followedShows.value.filterNot { it.showKey == key }
+                _followedShows.value = next
+                writeFollowedShows(next)
+                val dismissed = _dismissedAutoFollow.value + key
+                _dismissedAutoFollow.value = dismissed
+                writeStringList("dismissed_follow.json", dismissed.toList())
+                return false
+            }
+            val added = NuvioFollowedShow(key, displayTitle, System.currentTimeMillis(), autoAdded = false)
+            val next = (listOf(added) + _followedShows.value).take(MAX_FOLLOWED_SHOWS)
+            _followedShows.value = next
+            writeFollowedShows(next)
+            if (key in _dismissedAutoFollow.value) {
+                val dismissed = _dismissedAutoFollow.value - key
+                _dismissedAutoFollow.value = dismissed
+                writeStringList("dismissed_follow.json", dismissed.toList())
+            }
+            return true
+        }
+    }
+
+    fun isFollowingShow(title: String): Boolean {
+        ensureLoaded()
+        val key = NuvioShowIdentity.normalizeTitle(title)
+        return key.isNotEmpty() && _followedShows.value.any { it.showKey == key }
+    }
+
+    fun recordWatchProgress(
+        showTitle: String,
+        epKey: String,
+        watchedMs: Long,
+        durationMs: Long,
+    ) {
+        ensureLoaded()
+        if (_prefs.value.guestMode) return
+        val showKey = NuvioShowIdentity.normalizeTitle(showTitle)
+        if (showKey.isEmpty() || durationMs <= 0L) return
+        val effectiveEpKey = epKey.ifEmpty { showKey }
+        val key = "$showKey|$effectiveEpKey"
+        val frac = (watchedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        val status = when {
+            frac >= 0.85f -> NuvioWatchStatus.WATCHED
+            watchedMs >= 90_000L -> NuvioWatchStatus.IN_PROGRESS
+            else -> return
+        }
+        synchronized(lock) {
+            val prev = _watchRecords.value.firstOrNull { it.key == key }
+            val nextStatus = if (prev?.status == NuvioWatchStatus.WATCHED) NuvioWatchStatus.WATCHED else status
+            val rec = NuvioWatchRecord(
+                key = key,
+                showKey = showKey,
+                episodeKey = effectiveEpKey,
+                watchedMs = maxOf(watchedMs, prev?.watchedMs ?: 0L),
+                durationMs = durationMs,
+                status = nextStatus,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            val next = (listOf(rec) + _watchRecords.value.filterNot { it.key == key }).take(MAX_WATCH_LOG)
+            _watchRecords.value = next
+            writeWatchRecords(next)
+
+            if (_prefs.value.autoFollowShows && showKey !in _dismissedAutoFollow.value &&
+                _followedShows.value.none { it.showKey == showKey }
+            ) {
+                val watchedEps = next.count { it.showKey == showKey && it.status == NuvioWatchStatus.WATCHED }
+                if (watchedEps >= 2) {
+                    val autoEntry = NuvioFollowedShow(
+                        showKey = showKey,
+                        title = NuvioShowIdentity.showDisplayTitle(showTitle),
+                        addedAtMs = System.currentTimeMillis(),
+                        autoAdded = true,
+                    )
+                    val nextFollowed = (listOf(autoEntry) + _followedShows.value).take(MAX_FOLLOWED_SHOWS)
+                    _followedShows.value = nextFollowed
+                    writeFollowedShows(nextFollowed)
+                }
+            }
+        }
+    }
+
+    fun markEpisodeWatched(showTitle: String, epKey: String, watched: Boolean) {
+        ensureLoaded()
+        val showKey = NuvioShowIdentity.normalizeTitle(showTitle)
+        if (showKey.isEmpty()) return
+        val effectiveEpKey = epKey.ifEmpty { showKey }
+        val key = "$showKey|$effectiveEpKey"
+        synchronized(lock) {
+            val next = if (!watched) {
+                _watchRecords.value.filterNot { it.key == key }
+            } else {
+                val rec = NuvioWatchRecord(
+                    key = key,
+                    showKey = showKey,
+                    episodeKey = effectiveEpKey,
+                    watchedMs = 1L,
+                    durationMs = 1L,
+                    status = NuvioWatchStatus.WATCHED,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                (listOf(rec) + _watchRecords.value.filterNot { it.key == key }).take(MAX_WATCH_LOG)
+            }
+            _watchRecords.value = next
+            writeWatchRecords(next)
+        }
+    }
+
+    fun watchStatusFor(showTitle: String, epKey: String): NuvioWatchStatus {
+        ensureLoaded()
+        val showKey = NuvioShowIdentity.normalizeTitle(showTitle)
+        if (showKey.isEmpty()) return NuvioWatchStatus.UNWATCHED
+        val key = "$showKey|${epKey.ifEmpty { showKey }}"
+        return _watchRecords.value.firstOrNull { it.key == key }?.status ?: NuvioWatchStatus.UNWATCHED
+    }
+
+    fun toggleReminder(channel: NuvioChannel, programme: NuvioProgramme): Boolean {
+        ensureLoaded()
+        val key = "${channel.id}|${programme.startMs}"
+        synchronized(lock) {
+            val exists = _reminders.value.any { it.key == key }
+            val next = if (exists) {
+                _reminders.value.filterNot { it.key == key }
+            } else {
+                val rem = NuvioReminder(
+                    key = key,
+                    channelId = channel.id,
+                    channelName = channel.displayName,
+                    title = programme.title,
+                    startMs = programme.startMs,
+                    stopMs = programme.stopMs,
+                )
+                (listOf(rem) + _reminders.value).filter { it.stopMs > System.currentTimeMillis() }
+                    .sortedBy { it.startMs }
+                    .take(MAX_REMINDERS)
+            }
+            _reminders.value = next
+            writeReminders(next)
+            return !exists
+        }
+    }
+
+    fun isReminded(channelId: Long, startMs: Long): Boolean {
+        ensureLoaded()
+        return _reminders.value.any { it.channelId == channelId && it.startMs == startMs }
+    }
+
+    fun dueReminder(nowMs: Long = System.currentTimeMillis()): NuvioReminder? {
+        ensureLoaded()
+        if (!_prefs.value.remindersEnabled) return null
+        return _reminders.value.firstOrNull { rem ->
+            rem.key !in firedReminderKeys && nowMs in (rem.startMs - 180_000L)..(rem.startMs + 60_000L)
+        }
+    }
+
+    fun dismissReminder(key: String) {
+        firedReminderKeys.add(key)
+        synchronized(lock) {
+            val next = _reminders.value.filterNot { it.key == key || it.stopMs <= System.currentTimeMillis() }
+            if (next.size != _reminders.value.size) {
+                _reminders.value = next
+                writeReminders(next)
+            }
         }
     }
 
@@ -592,13 +840,113 @@ class NuvioStateStore(
         }
     }
 
+    private fun readFollowedShows(): List<NuvioFollowedShow> {
+        val txt = safeReadText("followed_shows.json") ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(txt)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val key = o.optString("k").takeIf { it.isNotBlank() } ?: continue
+                    add(NuvioFollowedShow(key, o.optString("t", key), o.optLong("at", 0L), o.optBoolean("auto", false)))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeFollowedShows(list: List<NuvioFollowedShow>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONObject().put("k", it.showKey).put("t", it.title).put("at", it.addedAtMs).put("auto", it.autoAdded))
+        }
+        safeWriteText("followed_shows.json", arr.toString())
+    }
+
+    private fun readWatchRecords(): List<NuvioWatchRecord> {
+        val txt = safeReadText("watch_log.json") ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(txt)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val k = o.optString("k").takeIf { it.isNotBlank() } ?: continue
+                    val st = runCatching { NuvioWatchStatus.valueOf(o.optString("st")) }
+                        .getOrDefault(NuvioWatchStatus.UNWATCHED)
+                    add(
+                        NuvioWatchRecord(
+                            key = k,
+                            showKey = o.optString("sk"),
+                            episodeKey = o.optString("ek"),
+                            watchedMs = o.optLong("wm", 0L),
+                            durationMs = o.optLong("dm", 1L),
+                            status = st,
+                            updatedAtMs = o.optLong("at", 0L),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeWatchRecords(list: List<NuvioWatchRecord>) {
+        val arr = JSONArray()
+        list.forEach { r ->
+            arr.put(
+                JSONObject().put("k", r.key).put("sk", r.showKey).put("ek", r.episodeKey)
+                    .put("wm", r.watchedMs).put("dm", r.durationMs).put("st", r.status.name)
+                    .put("at", r.updatedAtMs),
+            )
+        }
+        safeWriteText("watch_log.json", arr.toString())
+    }
+
+    private fun readReminders(): List<NuvioReminder> {
+        val txt = safeReadText("reminders.json") ?: return emptyList()
+        val now = System.currentTimeMillis()
+        return runCatching {
+            val arr = JSONArray(txt)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val stopMs = o.optLong("stop", 0L)
+                    if (stopMs <= now) continue
+                    add(
+                        NuvioReminder(
+                            key = o.optString("k"),
+                            channelId = o.optLong("cid"),
+                            channelName = o.optString("cname"),
+                            title = o.optString("t"),
+                            startMs = o.optLong("start"),
+                            stopMs = stopMs,
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeReminders(list: List<NuvioReminder>) {
+        val arr = JSONArray()
+        list.forEach { r ->
+            arr.put(
+                JSONObject().put("k", r.key).put("cid", r.channelId).put("cname", r.channelName)
+                    .put("t", r.title).put("start", r.startMs).put("stop", r.stopMs),
+            )
+        }
+        safeWriteText("reminders.json", arr.toString())
+    }
+
     companion object {
         private const val TAG = "ForkNuvioStore"
         private const val SP_PREFS = "nuvio_ui_prefs"
+        const val MANUAL_EPG_NONE = "NONE"
         private const val UNAVAILABLE_TTL_MS = 24L * 60 * 60 * 1000L
         private const val MAX_RESUMES = 40
         private const val MAX_MY_LIST = 50
         private const val MAX_RECENTS = 40
         private const val MAX_SEARCH_HISTORY = 12
+        private const val MAX_FOLLOWED_SHOWS = 60
+        private const val MAX_WATCH_LOG = 200
+        private const val MAX_REMINDERS = 40
     }
 }

@@ -71,12 +71,10 @@ class NuvioEngineRepository(
     private fun isHlsGdSource(src: SourceEntity): Boolean =
         src.name.equals("hls.gd", ignoreCase = true) || src.url.contains("hls.gd", ignoreCase = true)
 
-    private fun isPolishCategoryName(name: String): Boolean {
-        val u = name.trim().uppercase(Locale.ROOT)
-        return u.contains("POLAND") || u.contains("POLSK") || polishCatRegex.containsMatchIn(u)
-    }
+    private fun isPolishCategoryName(name: String): Boolean =
+        NuvioCountryDetector.matchesCategoryName(name, "PL")
 
-    private suspend fun loadPolishCategoryIds(sourceIds: List<Long>): List<Long> {
+    private suspend fun loadCountryCategoryIds(sourceIds: List<Long>, countryCode: String): List<Long> {
         if (sourceIds.isEmpty()) return emptyList()
         val ids = sourceIds.joinToString(",")
         val includeAdult = router.isAdultUnlocked()
@@ -92,12 +90,19 @@ class NuvioEngineRepository(
                 while (stmt.step()) {
                     val id = stmt.getLong(0)
                     val name = stmt.getText(1)
-                    if (isPolishCategoryName(name)) out.add(id)
+                    if (countryCode.equals("ALL", ignoreCase = true) ||
+                        NuvioCountryDetector.matchesCategoryName(name, countryCode)
+                    ) {
+                        out.add(id)
+                    }
                 }
             }
         }
         return out
     }
+
+    private suspend fun loadPolishCategoryIds(sourceIds: List<Long>): List<Long> =
+        loadCountryCategoryIds(sourceIds, "PL")
 
     private fun StringBuilder.appendChannelFilters(
         disabledCats: Set<Long>,
@@ -130,6 +135,10 @@ class NuvioEngineRepository(
 
     suspend fun loadCategories(sourceIds: List<Long>): List<NuvioCategory> = withContext(Dispatchers.IO) {
         if (sourceIds.isEmpty()) return@withContext emptyList()
+        stateStore.ensureLoaded()
+        val prefs = stateStore.prefs.value
+        val prefCountry = prefs.preferredCountry.ifBlank { "PL" }
+        val onlyCountry = prefs.onlyPreferredCountry && !prefCountry.equals("ALL", ignoreCase = true)
         val ids = sourceIds.joinToString(",")
         val includeAdult = router.isAdultUnlocked()
         val hlsIds = loadActiveSourcesMeta(sourceIds).filter(::isHlsGdSource).mapTo(HashSet()) { it.id }
@@ -143,14 +152,15 @@ class NuvioEngineRepository(
             }
             conn.usePrepared(sql) { stmt ->
                 while (stmt.step()) {
-                    raw.add(
-                        NuvioCategory(
-                            id = stmt.getLong(0),
-                            sourceId = stmt.getLong(1),
-                            name = stmt.getText(2),
-                            channelCount = 0,
-                        ),
+                    val cat = NuvioCategory(
+                        id = stmt.getLong(0),
+                        sourceId = stmt.getLong(1),
+                        name = stmt.getText(2),
+                        channelCount = 0,
                     )
+                    if (!onlyCountry || NuvioCountryDetector.matchesCategoryName(cat.name, prefCountry)) {
+                        raw.add(cat)
+                    }
                 }
             }
         }
@@ -158,12 +168,16 @@ class NuvioEngineRepository(
             compareBy<NuvioCategory>(
                 { cat ->
                     val inHls = cat.sourceId in hlsIds
+                    val isPref = !prefCountry.equals("ALL", ignoreCase = true) &&
+                        NuvioCountryDetector.matchesCategoryName(cat.name, prefCountry)
                     val isPl = isPolishCategoryName(cat.name)
                     when {
-                        inHls && isPl -> 0
-                        isPl -> 1
-                        inHls -> 2
-                        else -> 3
+                        inHls && isPref -> 0
+                        isPref -> 1
+                        inHls && isPl -> 2
+                        isPl -> 3
+                        inHls -> 4
+                        else -> 5
                     }
                 },
                 { it.name.lowercase(Locale.ROOT) },
@@ -182,6 +196,9 @@ class NuvioEngineRepository(
     ): List<NuvioChannel> = withContext(Dispatchers.IO) {
         if (sourceIds.isEmpty()) return@withContext emptyList()
         stateStore.ensureLoaded()
+        val prefs = stateStore.prefs.value
+        val prefCountry = prefs.preferredCountry.ifBlank { "PL" }
+        val onlyCountry = prefs.onlyPreferredCountry && !prefCountry.equals("ALL", ignoreCase = true)
         val srcNames = loadSourceNames()
         val tidy = router.isTidyViewEnabled()
         val adult = router.isAdultUnlocked()
@@ -194,9 +211,17 @@ class NuvioEngineRepository(
         val seenIds = HashSet<Long>(limit)
         if (categoryId == null && onlyChannelIds.isNullOrEmpty() && qNorm == null && offset == 0) {
             val hlsIds = loadActiveSourcesMeta(sourceIds).filter(::isHlsGdSource).map { it.id }
-            val hlsPlCatIds = loadPolishCategoryIds(hlsIds).filter { it !in disabledCats }
-            val hlsPlSet = hlsPlCatIds.toHashSet()
-            val plCatIds = loadPolishCategoryIds(sourceIds).filter { it !in disabledCats && it !in hlsPlSet }
+            val hlsPrefCatIds = if (prefCountry.equals("ALL", ignoreCase = true)) {
+                loadPolishCategoryIds(hlsIds)
+            } else {
+                loadCountryCategoryIds(hlsIds, prefCountry)
+            }.filter { it !in disabledCats }
+            val hlsPrefSet = hlsPrefCatIds.toHashSet()
+            val prefCatIds = if (prefCountry.equals("ALL", ignoreCase = true)) {
+                loadPolishCategoryIds(sourceIds)
+            } else {
+                loadCountryCategoryIds(sourceIds, prefCountry)
+            }.filter { it !in disabledCats && it !in hlsPrefSet }
             db.useReaderConnection { conn ->
                 suspend fun fetchTier(whereClause: String, filterDisabledCats: Set<Long>) {
                     if (out.size >= limit) return
@@ -223,17 +248,20 @@ class NuvioEngineRepository(
                         }
                     }
                 }
-                if (hlsPlCatIds.isNotEmpty()) {
-                    fetchTier("t.categoryId IN (${hlsPlCatIds.take(300).joinToString(",")})", emptySet())
+                if (hlsPrefCatIds.isNotEmpty()) {
+                    fetchTier("t.categoryId IN (${hlsPrefCatIds.take(300).joinToString(",")})", emptySet())
                 }
-                if (out.size < limit && plCatIds.isNotEmpty()) {
-                    fetchTier("t.categoryId IN (${plCatIds.take(300).joinToString(",")})", emptySet())
+                if (out.size < limit && prefCatIds.isNotEmpty()) {
+                    fetchTier("t.categoryId IN (${prefCatIds.take(300).joinToString(",")})", emptySet())
                 }
-                if (out.size < limit && hlsIds.isNotEmpty()) {
+                if (onlyCountry && out.isNotEmpty()) {
+                    return@withContext out
+                }
+                if (out.size < limit && hlsIds.isNotEmpty() && (!onlyCountry || prefCountry == "PL")) {
                     fetchTier("t.sourceId IN (${hlsIds.joinToString(",")})", disabledCats)
                 }
             }
-            if (out.size >= limit) return@withContext out
+            if (out.size >= limit || (onlyCountry && out.isNotEmpty())) return@withContext out
         }
 
         val remainingLimit = (limit - out.size).coerceAtLeast(1)
@@ -400,6 +428,7 @@ class NuvioEngineRepository(
         toMs: Long,
         withDescription: Boolean = true,
     ): List<NuvioProgramme> = withContext(Dispatchers.IO) {
+        if (stateStore.isGuideDisabled(channel.id)) return@withContext emptyList()
         val rawEntity = ChannelEntity(
             id = channel.id,
             sourceId = channel.sourceId,
@@ -577,25 +606,18 @@ class NuvioEngineRepository(
         return list
     }
 
-    suspend fun searchProgrammesFts(
-        query: String,
-        fromMs: Long,
-        toMs: Long,
-        limit: Int = 50,
-    ): List<Pair<NuvioChannel, NuvioProgramme>> = withContext(Dispatchers.IO) {
-        val hits = ftsIndexer.search(query, fromMs, toMs, limit).orEmpty()
-        if (hits.isEmpty()) return@withContext emptyList()
-        val activeSources = activeSources().map { it.id }.toSet()
-        if (activeSources.isEmpty()) return@withContext emptyList()
-
-        val hideSports = stateStore.prefs.value.hideSportsScores
-        val epgKeys = hits.map { it.epgChannelId.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.distinct().take(60)
-        if (epgKeys.isEmpty()) return@withContext emptyList()
+    private suspend fun mapFtsHitsToChannels(
+        hits: List<EpgProgrammeEntity>,
+        activeSources: List<Long>,
+        hideSports: Boolean,
+    ): List<Pair<NuvioChannel, NuvioProgramme>> {
+        if (hits.isEmpty() || activeSources.isEmpty()) return emptyList()
+        val epgKeys = hits.map { it.epgChannelId.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.distinct().take(80)
+        if (epgKeys.isEmpty()) return emptyList()
         val channelByEpg = HashMap<String, NuvioChannel>()
         val srcNames = loadSourceNames()
-        val activeList = activeSources.toList()
-        val hlsIds = loadActiveSourcesMeta(activeList).filter(::isHlsGdSource).map { it.id }
-        val plCatIds = loadPolishCategoryIds(activeList)
+        val hlsIds = loadActiveSourcesMeta(activeSources).filter(::isHlsGdSource).map { it.id }
+        val plCatIds = loadPolishCategoryIds(activeSources)
         db.useReaderConnection { conn ->
             val placeholders = epgKeys.joinToString(",") { "?" }
             val scopeParts = ArrayList<String>(2)
@@ -641,10 +663,101 @@ class NuvioEngineRepository(
                 }
             }
         }
-        hits.mapNotNull { prog ->
-            val ch = channelByEpg[prog.epgChannelId.trim().lowercase()] ?: return@mapNotNull null
+        return hits.mapNotNull { prog ->
+            val ch = channelByEpg[prog.epgChannelId.trim().lowercase(Locale.ROOT)] ?: return@mapNotNull null
             ch to prog.toNuvioProgramme(ch.categoryName, hideSports)
         }.distinctBy { Triple(it.first.id, it.second.startMs, it.second.title) }
+    }
+
+    suspend fun searchProgrammesFts(
+        query: String,
+        fromMs: Long,
+        toMs: Long,
+        limit: Int = 50,
+    ): List<Pair<NuvioChannel, NuvioProgramme>> = withContext(Dispatchers.IO) {
+        val hits = ftsIndexer.search(query, fromMs, toMs, limit).orEmpty()
+        if (hits.isEmpty()) return@withContext emptyList()
+        val active = activeSources().map { it.id }
+        mapFtsHitsToChannels(hits, active, stateStore.prefs.value.hideSportsScores)
+    }
+
+    suspend fun loadShowAirings(
+        programme: NuvioProgramme,
+        anchorChannel: NuvioChannel,
+        nowMs: Long = System.currentTimeMillis(),
+        pastDays: Int = 7,
+        futureDays: Int = 4,
+    ): List<NuvioDetailedAiring> = withContext(Dispatchers.IO) {
+        val fromMs = nowMs - pastDays * 86_400_000L
+        val toMs = nowMs + futureDays * 86_400_000L
+        val targetShowKey = NuvioShowIdentity.normalizeTitle(programme.title)
+        val searchTitle = NuvioShowIdentity.showDisplayTitle(programme.title)
+        val raw = ArrayList<Pair<NuvioChannel, NuvioProgramme>>(48)
+        raw.add(anchorChannel to programme)
+        loadGuideRow(anchorChannel, fromMs, toMs, withDescription = true)
+            .filter { NuvioShowIdentity.normalizeTitle(it.title) == targetShowKey }
+            .forEach { raw.add(anchorChannel to it) }
+        if (searchTitle.length >= 2) {
+            val hits = ftsIndexer.search(searchTitle, fromMs, toMs, 120).orEmpty()
+            val mapped = mapFtsHitsToChannels(
+                hits = hits,
+                activeSources = activeSources().map { it.id },
+                hideSports = stateStore.prefs.value.hideSportsScores,
+            )
+            mapped.filter { (_, p) ->
+                val norm = NuvioShowIdentity.normalizeTitle(p.title)
+                norm == targetShowKey || (targetShowKey.length >= 4 && norm.contains(targetShowKey))
+            }.forEach { raw.add(it) }
+        }
+        NuvioShowIdentity.dedupeAndOrderAirings(
+            raw = raw,
+            nowMs = nowMs,
+            isPlayableArchive = { ch, p ->
+                ch.catchup && p.stopMs <= nowMs && p.startMs >= nowMs - (ch.catchupDays.coerceAtLeast(7) * 86_400_000L)
+            },
+        )
+    }
+
+    suspend fun loadEveningProgrammes(
+        sourceIds: List<Long>,
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 18,
+    ): List<Pair<NuvioChannel, NuvioProgramme>> = withContext(Dispatchers.IO) {
+        if (sourceIds.isEmpty()) return@withContext emptyList()
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 20)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val evStart = cal.timeInMillis
+        val evEnd = evStart + 3L * 3_600_000L
+        val channels = loadChannelsWindow(sourceIds, limit = 28)
+        val out = ArrayList<Pair<NuvioChannel, NuvioProgramme>>(limit)
+        val seenShows = HashSet<String>()
+        for (ch in channels) {
+            if (out.size >= limit) break
+            val row = loadGuideRow(ch, evStart, evEnd, withDescription = true)
+            val pick = row.firstOrNull { it.startMs >= evStart - 15 * 60_000L && it.stopMs > nowMs } ?: continue
+            val showKey = NuvioShowIdentity.normalizeTitle(pick.title)
+            if (showKey.isNotEmpty() && seenShows.add(showKey)) {
+                out.add(ch to pick)
+            }
+        }
+        out
+    }
+
+    suspend fun loadEpgGenreSample(
+        sourceIds: List<Long>,
+        genreKeyword: String,
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 24,
+    ): List<Pair<NuvioChannel, NuvioProgramme>> = withContext(Dispatchers.IO) {
+        val fromMs = nowMs - 3L * 86_400_000L
+        val toMs = nowMs + 2L * 86_400_000L
+        val hits = ftsIndexer.search(genreKeyword, fromMs, toMs, limit).orEmpty()
+        mapFtsHitsToChannels(hits, sourceIds, stateStore.prefs.value.hideSportsScores)
     }
 
     suspend fun findEpgCandidatesForChannel(channelName: String): List<Pair<String, String>> = withContext(Dispatchers.IO) {
@@ -724,12 +837,13 @@ class NuvioEngineRepository(
     private fun mapChannelRow(stmt: androidx.sqlite.SQLiteStatement, srcNames: Map<Long, String>): NuvioChannel {
         val sid = stmt.getLong(1)
         val rawName = stmt.getText(3)
+        val cleanEnabled = stateStore.prefs.value.cleanChannelNames
         return NuvioChannel(
             id = stmt.getLong(0),
             sourceId = sid,
             categoryId = if (stmt.isNull(2)) null else stmt.getLong(2),
             name = rawName,
-            displayName = rawName.trim(),
+            displayName = NuvioChannelNames.shown(rawName, cleanEnabled),
             logoUrl = if (stmt.isNull(4)) null else stmt.getText(4),
             streamUrl = stmt.getText(5),
             epgChannelId = if (stmt.isNull(6)) null else stmt.getText(6),
@@ -743,22 +857,25 @@ class NuvioEngineRepository(
         )
     }
 
-    private fun ChannelEntity.toNuvioChannel(sourceName: String?): NuvioChannel = NuvioChannel(
-        id = id,
-        sourceId = sourceId,
-        categoryId = categoryId,
-        name = name,
-        displayName = name.trim(),
-        logoUrl = displayLogoUrl,
-        streamUrl = streamUrl,
-        epgChannelId = epgChannelId,
-        number = number,
-        catchup = catchup,
-        catchupDays = catchupDays,
-        catchupSource = catchupSource,
-        catchupType = catchupType,
-        sourceName = sourceName,
-    )
+    private fun ChannelEntity.toNuvioChannel(sourceName: String?): NuvioChannel {
+        val cleanEnabled = stateStore.prefs.value.cleanChannelNames
+        return NuvioChannel(
+            id = id,
+            sourceId = sourceId,
+            categoryId = categoryId,
+            name = name,
+            displayName = NuvioChannelNames.shown(name, cleanEnabled),
+            logoUrl = displayLogoUrl,
+            streamUrl = streamUrl,
+            epgChannelId = epgChannelId,
+            number = number,
+            catchup = catchup,
+            catchupDays = catchupDays,
+            catchupSource = catchupSource,
+            catchupType = catchupType,
+            sourceName = sourceName,
+        )
+    }
 
     private fun EpgProgrammeEntity.toNuvioProgramme(
         channelCategory: String?,

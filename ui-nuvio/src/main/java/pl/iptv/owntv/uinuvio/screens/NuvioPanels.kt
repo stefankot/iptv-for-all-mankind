@@ -115,8 +115,21 @@ fun NuvioChannelOptionsPanel(
         value = repo.loadGuideRow(channel, start, end, withDescription = false)
     }
 
-    val epgCandidates by produceState<List<Pair<String, String>>>(emptyList(), channel.id, epgOpen) {
-        value = if (epgOpen) repo.findEpgCandidatesForChannel(channel.name) else emptyList()
+    val epgCandidates by produceState<List<Triple<String, String, String?>>>(emptyList(), channel.id, epgOpen) {
+        if (!epgOpen) {
+            value = emptyList()
+            return@produceState
+        }
+        val nowMs = System.currentTimeMillis()
+        value = repo.findEpgCandidatesForChannel(channel.name).map { (epgId, candName) ->
+            val preview = repo.loadGuideRow(
+                channel = channel.copy(id = "cand_$epgId", name = candName, epgChannelId = epgId),
+                fromMs = nowMs - 14_400_000L,
+                toMs = nowMs + 14_400_000L,
+                withDescription = false,
+            ).firstOrNull { it.isLiveAt(nowMs) }?.title
+            Triple(epgId, candName, preview)
+        }
     }
 
     Box(
@@ -168,13 +181,14 @@ fun NuvioChannelOptionsPanel(
                 }
                 if (scheduleOpen) {
                     item {
-                        val dayOffsets = remember(realDays) { (0 downTo -realDays).toList() }
+                        val dayOffsets = remember(realDays) { (2 downTo -realDays).toList() }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
                             contentPadding = PaddingValues(vertical = NuvioSpacing.Space4),
                         ) {
                             items(dayOffsets) { off ->
                                 val lbl = when (off) {
+                                    1 -> stringResource(R.string.nuvio_day_tomorrow)
                                     0 -> stringResource(R.string.nuvio_day_today)
                                     -1 -> stringResource(R.string.nuvio_day_yesterday)
                                     else -> remember(off) {
@@ -243,24 +257,40 @@ fun NuvioChannelOptionsPanel(
                     )
                 }
                 if (epgOpen) {
+                    val effective = stateStore.effectiveEpgId(channel)
+                    val guideDisabled = stateStore.isGuideDisabled(channel.id)
                     item {
                         NuvioListRow(
                             label = stringResource(R.string.nuvio_options_epg_auto),
                             kind = NuvioRowKind.Tree,
                             depth = 1,
-                            trailing = if (stateStore.effectiveEpgId(channel) == channel.epgChannelId) NuvioTrailing.Check else NuvioTrailing.None,
+                            trailing = if (!guideDisabled && effective == channel.epgChannelId) NuvioTrailing.Check else NuvioTrailing.None,
                             onClick = {
                                 stateStore.setManualEpg(channel.id, null)
                                 epgOpen = false
                             },
                         )
                     }
-                    itemsIndexed(epgCandidates, key = { idx, it -> "${it.first}_$idx" }) { _, (epgId, candName) ->
+                    item {
+                        NuvioListRow(
+                            label = stringResource(R.string.nuvio_options_epg_none),
+                            kind = NuvioRowKind.Tree,
+                            depth = 1,
+                            trailing = if (guideDisabled) NuvioTrailing.Check else NuvioTrailing.None,
+                            onClick = {
+                                stateStore.setManualEpg(channel.id, NuvioStateStore.MANUAL_EPG_NONE)
+                                epgOpen = false
+                            },
+                        )
+                    }
+                    itemsIndexed(epgCandidates, key = { idx, it -> "${it.first}_$idx" }) { _, (epgId, candName, nowTitle) ->
                         NuvioListRow(
                             label = candName,
+                            supporting = nowTitle?.let { stringResource(R.string.nuvio_options_epg_now, it) },
                             value = epgId,
                             kind = NuvioRowKind.Tree,
                             depth = 1,
+                            trailing = if (!guideDisabled && effective == epgId) NuvioTrailing.Check else NuvioTrailing.None,
                             onClick = {
                                 stateStore.setManualEpg(channel.id, epgId)
                                 epgOpen = false
@@ -571,6 +601,79 @@ fun NuvioTrackPickerPanel(
                             onDismiss()
                         },
                     )
+                }
+            }
+            Spacer(Modifier.height(NuvioSpacing.Space4))
+        }
+    }
+}
+
+@Composable
+fun NuvioCountryPanel(
+    preferredCountry: String,
+    onlyPreferred: Boolean,
+    onSelectCountry: (String) -> Unit,
+    onToggleOnly: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = NuvioColor
+    BackHandler(onBack = onDismiss)
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(50L)
+        runCatching { firstFocus.requestFocus() }
+    }
+    val countries = remember {
+        listOf(
+            "ALL" to R.string.nuvio_country_all,
+            "PL" to R.string.nuvio_country_pl,
+            "UK" to R.string.nuvio_country_uk,
+            "US" to R.string.nuvio_country_us,
+            "DE" to R.string.nuvio_country_de,
+            "FR" to R.string.nuvio_country_fr,
+        )
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(p.scrim)
+            .nuvioPanelTrap(),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        NuvioPanelOverlay(
+            title = stringResource(R.string.nuvio_country_title),
+            subtitle = stringResource(R.string.nuvio_country_sub),
+            modifier = Modifier.fillMaxHeight(),
+            width = NuvioSize.PanelW,
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+            ) {
+                itemsIndexed(countries, key = { _, pair -> pair.first }) { idx, (code, resId) ->
+                    val selected = preferredCountry.equals(code, ignoreCase = true)
+                    NuvioListRow(
+                        label = stringResource(resId),
+                        selected = selected,
+                        trailing = if (selected) NuvioTrailing.Check else NuvioTrailing.None,
+                        focusRequester = if (selected || (idx == 0 && countries.none { it.first.equals(preferredCountry, true) })) firstFocus else null,
+                        onClick = {
+                            onSelectCountry(code)
+                            if (code == "ALL") onDismiss()
+                        },
+                    )
+                }
+                if (!preferredCountry.equals("ALL", ignoreCase = true)) {
+                    item { NuvioDivider() }
+                    item {
+                        NuvioListRow(
+                            label = stringResource(R.string.nuvio_country_only),
+                            icon = "filter",
+                            trailing = if (onlyPreferred) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                            onClick = onToggleOnly,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(NuvioSpacing.Space4))

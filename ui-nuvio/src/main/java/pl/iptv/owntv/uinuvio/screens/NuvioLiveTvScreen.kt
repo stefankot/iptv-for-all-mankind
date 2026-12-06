@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,18 +34,26 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.iptv.owntv.ext.automation.ExtUiBenchBus
 import pl.iptv.owntv.uinuvio.R
@@ -78,20 +87,40 @@ import pl.iptv.owntv.uinuvio.engine.NuvioChannel
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
+import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
 import pl.iptv.owntv.uinuvio.engine.NuvioTile
 import pl.iptv.owntv.uinuvio.engine.NuvioTileMark
+import pl.iptv.owntv.uinuvio.engine.NuvioWatchStatus
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 private const val FILTER_ALL = -1L
 private const val FILTER_FAV = -2L
 private const val FILTER_CONTINUE = -3L
 private const val PAGE_CHANNELS = 80
-private const val EPG_WINDOW_MINUTES = 105L
-private const val EPG_SLOT_MINUTES = 30f
+private const val EPG_WINDOW_MINUTES = 120L
+private const val EPG_STEP_MINUTES = 30L
+private const val EPG_BUFFER_BEFORE_MS = 12 * 3_600_000L
+private const val EPG_BUFFER_AFTER_MS = 24 * 3_600_000L
+private const val EPG_EDGE_REFETCH_MS = 3 * 3_600_000L
+private const val MAX_FUTURE_DAYS = 3
+
+private fun snapHalfHour(ms: Long): Long {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = ms
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        val m = get(Calendar.MINUTE)
+        set(Calendar.MINUTE, if (m < 30) 0 else 30)
+    }
+    return cal.timeInMillis
+}
+
+private fun defaultNowWinStart(nowMs: Long): Long = snapHalfHour(nowMs) - 30 * 60_000L
 
 @Composable
 fun NuvioLiveTvScreen(
@@ -106,11 +135,13 @@ fun NuvioLiveTvScreen(
     onOpenRecents: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSources: () -> Unit,
+    onOpenProgramme: (NuvioChannel, NuvioProgramme) -> Unit,
     onPlayLive: (NuvioChannel, List<NuvioChannel>) -> Unit,
     onPlayArchive: (NuvioChannel, NuvioProgramme, Long) -> Unit,
     onBack: () -> Unit,
 ) {
     val p = NuvioColor
+    val scope = rememberCoroutineScope()
     val screenStartMs = remember { SystemClock.elapsedRealtime() }
     val prefs by stateStore.prefs.collectAsStateWithLifecycle()
     val snap by bridge.snapshot.collectAsStateWithLifecycle()
@@ -118,6 +149,8 @@ fun NuvioLiveTvScreen(
     val disabledCats by stateStore.disabledCategoryIds.collectAsStateWithLifecycle()
     val hiddenChannels by stateStore.hiddenChannelIds.collectAsStateWithLifecycle()
     val unavailableUntil by stateStore.unavailableUntil.collectAsStateWithLifecycle()
+    val reminders by stateStore.reminders.collectAsStateWithLifecycle()
+    val watchRecords by stateStore.watchRecords.collectAsStateWithLifecycle()
 
     var sourceIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     var categories by remember { mutableStateOf<List<NuvioCategory>>(emptyList()) }
@@ -126,8 +159,8 @@ fun NuvioLiveTvScreen(
     var dayOffset by remember { mutableIntStateOf(0) }
     var dayPickerOpen by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
+    var countryOpen by remember { mutableStateOf(false) }
     var optionsChannel by remember { mutableStateOf<NuvioChannel?>(null) }
-    var programmeSheet by remember { mutableStateOf<Pair<NuvioChannel, NuvioProgramme>?>(null) }
 
     var loadingChannels by remember { mutableStateOf(true) }
     var hasMoreChannels by remember { mutableStateOf(true) }
@@ -136,13 +169,21 @@ fun NuvioLiveTvScreen(
     val rowGuides = remember { mutableStateMapOf<Long, List<NuvioProgramme>>() }
     var selectedChannel by remember { mutableStateOf<NuvioChannel?>(null) }
     var selectedProgramme by remember { mutableStateOf<NuvioProgramme?>(null) }
+    var gridFocused by remember { mutableStateOf(false) }
     var reportedReady by remember { mutableStateOf(false) }
 
     val gridListState = rememberLazyListState()
     val initialChannelFocus = remember { FocusRequester() }
+    val rowGuideRequesters = remember { HashMap<Long, FocusRequester>() }
     var initialFocused by remember { mutableStateOf(false) }
     var nowMsTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var guidesWindowStartMs by remember { mutableLongStateOf(0L) }
+
+    var winStartMs by remember { mutableLongStateOf(defaultNowWinStart(System.currentTimeMillis())) }
+    var focusTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var selStartMs by remember { mutableStateOf<Long?>(null) }
+    var guidesSpanStartMs by remember { mutableLongStateOf(0L) }
+    var guidesSpanEndMs by remember { mutableLongStateOf(0L) }
+
     val dayFmt = remember { SimpleDateFormat("EEE d", Locale("pl")) }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
@@ -153,12 +194,28 @@ fun NuvioLiveTvScreen(
         }
     }
 
+    val maxCatchupDays = remember(channels) { catchupDepth.maxDaysAcross(channels).coerceAtLeast(1) }
+    val isScrolledAwayFromNow = dayOffset != 0 || abs(winStartMs - defaultNowWinStart(nowMsTick)) > 45 * 60_000L
+
     BackHandler {
         when {
-            programmeSheet != null -> programmeSheet = null
             optionsChannel != null -> optionsChannel = null
             filtersOpen -> filtersOpen = false
+            countryOpen -> countryOpen = false
             dayPickerOpen -> dayPickerOpen = false
+            isScrolledAwayFromNow -> {
+                val now = System.currentTimeMillis()
+                nowMsTick = now
+                dayOffset = 0
+                winStartMs = defaultNowWinStart(now)
+                focusTimeMs = now
+                selStartMs = null
+                val cur = selectedChannel
+                if (cur != null) {
+                    val progs = rowGuides[cur.id].orEmpty()
+                    selectedProgramme = progs.firstOrNull { it.isLiveAt(now) } ?: progs.firstOrNull()
+                }
+            }
             else -> onBack()
         }
     }
@@ -170,12 +227,12 @@ fun NuvioLiveTvScreen(
         activeFilterId = pendingFilterId
     }
 
-    // Natychmiastowe wczytanie zapisanego paska kafelkow z dysku + startowe kanaly.
-    LaunchedEffect(Unit) {
+    // Startowe dane i kategorie (odświeżane również przy zmianie filtra kraju).
+    LaunchedEffect(prefs.preferredCountry) {
         stateStore.ensureLoaded()
         val nowMs = System.currentTimeMillis()
         val cached = stateStore.loadRailCache(0L, "all", nowMs)
-        if (cached.isNotEmpty()) {
+        if (cached.isNotEmpty() && railTiles.isEmpty()) {
             railTiles = cached
         }
         val srcs = repo.activeSources().map { it.id }
@@ -184,7 +241,16 @@ fun NuvioLiveTvScreen(
     }
 
     // Ladowanie okna kanalow dla aktualnego filtra.
-    LaunchedEffect(sourceIds, activeFilterId, disabledCats, hiddenChannels, favIds) {
+    LaunchedEffect(
+        sourceIds,
+        activeFilterId,
+        disabledCats,
+        hiddenChannels,
+        favIds,
+        prefs.preferredCountry,
+        prefs.onlyPreferredCountry,
+        prefs.cleanChannelNames,
+    ) {
         if (sourceIds.isEmpty()) {
             channels = emptyList()
             loadingChannels = false
@@ -201,7 +267,7 @@ fun NuvioLiveTvScreen(
             FILTER_CONTINUE -> stateStore.resumes.value.filter { it.started }.map { it.channelId }.distinct().take(60)
             else -> null
         }
-        if (activeFilterId == FILTER_FAV && onlyIds.isNullOrEmpty() || activeFilterId == FILTER_CONTINUE && onlyIds.isNullOrEmpty()) {
+        if ((activeFilterId == FILTER_FAV && onlyIds.isNullOrEmpty()) || (activeFilterId == FILTER_CONTINUE && onlyIds.isNullOrEmpty())) {
             channels = emptyList()
             hasMoreChannels = false
             loadingChannels = false
@@ -218,6 +284,23 @@ fun NuvioLiveTvScreen(
         hasMoreChannels = firstBatch.size == PAGE_CHANNELS && onlyIds == null
         loadingChannels = false
 
+        val ret = stateStore.consumeReturnFocus("GUIDE")
+        if (ret != null) {
+            val retIdx = firstBatch.indexOfFirst { it.id == ret.channelId }
+            if (retIdx >= 0) {
+                selectedChannel = firstBatch[retIdx]
+                if (ret.programmeStartMs > 0L) {
+                    focusTimeMs = ret.programmeStartMs
+                    selStartMs = ret.programmeStartMs
+                    val targetWin = snapHalfHour(ret.programmeStartMs) - 30 * 60_000L
+                    winStartMs = targetWin
+                }
+                gridListState.scrollToItem(retIdx)
+                delay(60L)
+                runCatching { rowGuideRequesters[ret.channelId]?.requestFocus() }
+            }
+        }
+
         if (selectedChannel == null || firstBatch.none { it.id == selectedChannel?.id }) {
             selectedChannel = firstBatch.firstOrNull()
         }
@@ -228,13 +311,13 @@ fun NuvioLiveTvScreen(
             ExtUiBenchBus.recordMetric("guide_first_render_ms", dt, "channels=${firstBatch.size}")
             onFirstContentReady()
         }
-        if (!initialFocused && firstBatch.isNotEmpty()) {
+        if (!initialFocused && firstBatch.isNotEmpty() && ret == null) {
             initialFocused = true
             delay(80L)
             runCatching { initialChannelFocus.requestFocus() }
         }
 
-        // Odswiez gorny pasek kafelkow "Teraz" dla biezacego filtra (zakaz cachowania pustego wyniku).
+        // Odswiez gorny pasek kafelkow "Teraz" dla biezacego filtra.
         val nowMs = System.currentTimeMillis()
         val sampleForRail = firstBatch.take(18)
         val builtTiles = ArrayList<NuvioTile>(sampleForRail.size)
@@ -259,7 +342,6 @@ fun NuvioLiveTvScreen(
             val filterKey = if (activeFilterId > 0L) "cat_$activeFilterId" else "all"
             stateStore.saveRailCache(0L, filterKey, builtTiles)
 
-            // Kaskadowe dociagniecie okladek TMDB/AIO dla kafelkow bez obrazu EPG (Semaphore(3) w NuvioCoverResolver).
             val updated = builtTiles.toMutableList()
             var anyChanged = false
             for (idx in updated.indices) {
@@ -305,47 +387,32 @@ fun NuvioLiveTvScreen(
         }
     }
 
-    val windowStartMs = remember(dayOffset) {
-        val now = System.currentTimeMillis()
-        if (dayOffset == 0) {
-            val cal = Calendar.getInstance().apply {
-                timeInMillis = now
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-                val min = get(Calendar.MINUTE)
-                set(Calendar.MINUTE, if (min < 30) 0 else 30)
-            }
-            cal.timeInMillis - 15 * 60_000L
-        } else {
-            val cal = Calendar.getInstance().apply {
-                add(Calendar.DAY_OF_YEAR, dayOffset)
-                set(Calendar.HOUR_OF_DAY, 19)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            cal.timeInMillis
-        }
-    }
-    val windowEndMs = windowStartMs + EPG_WINDOW_MINUTES * 60_000L
+    val windowEndMs = winStartMs + EPG_WINDOW_MINUTES * 60_000L
 
-    // Dogrywanie wierszy EPG widocznych w oknie przewijania z debounce i jednym zapisem zbiorczym.
+    // Dogrywanie wielogodzinnego okna EPG (+/- 12h..+24h) dla widocznych wierszy; szybkie przewijanie poziome bez przeładowań.
     val firstVisibleIdx by remember { derivedStateOf { gridListState.firstVisibleItemIndex } }
-    LaunchedEffect(firstVisibleIdx, channels, windowStartMs) {
-        if (guidesWindowStartMs != windowStartMs) {
+    val needBufferRefetch = guidesSpanStartMs == 0L ||
+        winStartMs - EPG_EDGE_REFETCH_MS < guidesSpanStartMs ||
+        windowEndMs + EPG_EDGE_REFETCH_MS > guidesSpanEndMs
+
+    LaunchedEffect(firstVisibleIdx, channels, needBufferRefetch, winStartMs) {
+        if (channels.isEmpty()) return@LaunchedEffect
+        if (needBufferRefetch) {
             rowGuides.clear()
-            guidesWindowStartMs = windowStartMs
+            guidesSpanStartMs = winStartMs - EPG_BUFFER_BEFORE_MS
+            guidesSpanEndMs = winStartMs + EPG_BUFFER_AFTER_MS
+        } else if (rowGuides.isNotEmpty()) {
+            delay(80L)
         }
-        if (rowGuides.isNotEmpty()) {
-            delay(90L)
-        }
-        val slice = channels.drop((firstVisibleIdx - 2).coerceAtLeast(0)).take(16)
+        val slice = channels.drop((firstVisibleIdx - 2).coerceAtLeast(0)).take(18)
         val missing = slice.filter { it.id !in rowGuides }
         if (missing.isEmpty()) return@LaunchedEffect
+        val spanStart = guidesSpanStartMs
+        val spanEnd = guidesSpanEndMs
         val loaded = withContext(Dispatchers.IO) {
             HashMap<Long, List<NuvioProgramme>>(missing.size).apply {
                 for (ch in missing) {
-                    put(ch.id, repo.loadGuideRow(ch, windowStartMs, windowEndMs, withDescription = true))
+                    put(ch.id, repo.loadGuideRow(ch, spanStart, spanEnd, withDescription = true))
                 }
             }
         }
@@ -353,12 +420,49 @@ fun NuvioLiveTvScreen(
         val cur = selectedChannel
         if (cur != null && selectedProgramme == null) {
             val progs = rowGuides[cur.id].orEmpty()
-            val now = nowMsTick
-            selectedProgramme = progs.firstOrNull { it.isLiveAt(now) } ?: progs.firstOrNull()
+            val t = focusTimeMs
+            selectedProgramme = progs.firstOrNull { t in it.startMs until it.stopMs } ?: progs.firstOrNull()
         }
     }
 
-    val maxCatchupDays = remember(channels) { catchupDepth.maxDaysAcross(channels) }
+    fun jumpToDay(off: Int) {
+        dayOffset = off
+        val now = System.currentTimeMillis()
+        nowMsTick = now
+        if (off == 0) {
+            winStartMs = defaultNowWinStart(now)
+            focusTimeMs = now
+        } else {
+            val cal = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, off)
+                set(Calendar.HOUR_OF_DAY, 19)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            winStartMs = cal.timeInMillis
+            focusTimeMs = cal.timeInMillis + 15 * 60_000L
+        }
+        selStartMs = null
+    }
+
+    fun moveChannelFocus(currentIndex: Int, delta: Int) {
+        if (channels.isEmpty()) return
+        val nextIdx = (currentIndex + delta).coerceIn(0, channels.lastIndex)
+        if (nextIdx == currentIndex) return
+        val nextCh = channels[nextIdx]
+        scope.launch {
+            gridListState.scrollToItem((nextIdx - 1).coerceAtLeast(0))
+            delay(35L)
+            selectedChannel = nextCh
+            val progs = rowGuides[nextCh.id].orEmpty()
+            val match = progs.firstOrNull { focusTimeMs in it.startMs until it.stopMs }
+                ?: progs.firstOrNull { it.stopMs > winStartMs && it.startMs < windowEndMs }
+            selectedProgramme = match
+            selStartMs = match?.startMs
+            runCatching { rowGuideRequesters[nextCh.id]?.requestFocus() }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(p.bg)) {
         Column(
@@ -369,7 +473,9 @@ fun NuvioLiveTvScreen(
         ) {
             // 1. Gorny pasek nawigacyjny
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { if (it.hasFocus) gridFocused = false },
                 horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -410,7 +516,7 @@ fun NuvioLiveTvScreen(
             }
 
             if (dayPickerOpen) {
-                val dayOffsets = remember(maxCatchupDays) { ((-maxCatchupDays)..1).toList().reversed() }
+                val dayOffsets = remember(maxCatchupDays) { ((-maxCatchupDays)..MAX_FUTURE_DAYS).toList().reversed() }
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
                     contentPadding = PaddingValues(vertical = NuvioSpacing.Space4),
@@ -430,7 +536,7 @@ fun NuvioLiveTvScreen(
                             kind = NuvioButtonKind.Chip,
                             selected = off == dayOffset,
                             onClick = {
-                                dayOffset = off
+                                jumpToDay(off)
                                 dayPickerOpen = false
                             },
                         )
@@ -438,32 +544,81 @@ fun NuvioLiveTvScreen(
                 }
             }
 
-            // 2. Podglad 640x360 + Pasek kafelkow "Teraz"
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space20),
-                verticalAlignment = Alignment.Top,
-            ) {
-                val selCh = selectedChannel
-                val isUnavailable = selCh != null && (unavailableUntil[selCh.id] ?: 0L) > System.currentTimeMillis()
-                NuvioLivePreviewBox(
-                    channel = selCh,
-                    programme = selectedProgramme,
-                    previewEnabled = prefs.previewEnabled,
-                    reducedMotion = prefs.reducedMotion,
-                    activePreviewChannelId = snap.previewChannelId,
-                    isUnavailable = isUnavailable,
-                    bridge = bridge,
-                    modifier = Modifier.width(420.dp).height(236.dp),
-                )
+            // 2. Dynamiczna gora: gdy fokus jest w przewodniku i wlaczony podglad -> opis po lewej + okno podgladu po prawej;
+            // w przeciwnym razie -> szeroki rzad kafelkow "Teraz" + pasek filtrow pod nim.
+            val selCh = selectedChannel
+            val showTopPreview = gridFocused && prefs.previewEnabled && selCh != null
+            if (showTopPreview && selCh != null) {
+                val nowMs = nowMsTick
+                val pr = selectedProgramme
+                val isUnavailable = (unavailableUntil[selCh.id] ?: 0L) > nowMs
+                Row(
+                    Modifier.fillMaxWidth().height(216.dp),
+                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space20),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        Modifier.weight(1f).padding(top = NuvioSpacing.Space8),
+                        verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                    ) {
+                        NuvioText(
+                            text = pr?.title ?: selCh.displayName,
+                            variant = NuvioTextVariant.TitleScreen,
+                            lines = 1,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            when {
+                                pr?.isLiveAt(nowMs) == true -> NuvioTag(stringResource(R.string.nuvio_status_live), NuvioTagKind.Live)
+                                pr != null && pr.isPastAt(nowMs) && selCh.catchup -> NuvioTag(stringResource(R.string.nuvio_status_archive), NuvioTagKind.Archive)
+                            }
+                            if (pr?.episodeLabel != null) {
+                                NuvioTag(pr.episodeLabel, NuvioTagKind.Badge)
+                            }
+                            val metaLine = listOfNotNull(
+                                pr?.let { "${timeFmt.format(Date(it.startMs))}–${timeFmt.format(Date(it.stopMs))}" },
+                                selCh.displayName,
+                                pr?.category ?: selCh.categoryName,
+                            ).joinToString(" · ")
+                            NuvioText(metaLine, variant = NuvioTextVariant.LabelSmall, tone = NuvioTone.Secondary, lines = 1)
+                        }
+                        val synopsis = pr?.description?.takeIf { it.isNotBlank() }
+                        if (synopsis != null) {
+                            NuvioText(
+                                text = synopsis,
+                                variant = NuvioTextVariant.BodySmall,
+                                tone = NuvioTone.Secondary,
+                                lines = 3,
+                            )
+                        }
+                    }
 
+                    NuvioLivePreviewBox(
+                        channel = selCh,
+                        programme = pr,
+                        previewEnabled = prefs.previewEnabled,
+                        reducedMotion = prefs.reducedMotion,
+                        activePreviewChannelId = snap.previewChannelId,
+                        isUnavailable = isUnavailable,
+                        bridge = bridge,
+                        modifier = Modifier.width(384.dp).height(216.dp),
+                    )
+                }
+            } else {
                 Column(
-                    Modifier.weight(1f),
+                    Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.hasFocus) gridFocused = false },
                     verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
                 ) {
                     NuvioText(stringResource(R.string.nuvio_discover_live), variant = NuvioTextVariant.TitleShelf, lines = 1)
                     if (railTiles.isEmpty()) {
-                        NuvioRowStatus(message = stringResource(if (loadingChannels) R.string.nuvio_rail_loading else R.string.nuvio_rail_no_guide), loading = loadingChannels)
+                        NuvioRowStatus(
+                            message = stringResource(if (loadingChannels) R.string.nuvio_rail_loading else R.string.nuvio_rail_no_guide),
+                            loading = loadingChannels,
+                        )
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12)) {
                             itemsIndexed(railTiles, key = { idx, it -> "${it.key}_$idx" }) { _, tile ->
@@ -479,72 +634,95 @@ fun NuvioLiveTvScreen(
                                     channelFallbackLabel = tile.channel.displayName,
                                     onClick = {
                                         bridge.stopPreview()
+                                        stateStore.saveReturnFocus("GUIDE", tile.channel.id, tile.programme?.startMs ?: 0L)
                                         onPlayLive(tile.channel, channels)
                                     },
-                                    onLongClick = { optionsChannel = tile.channel },
+                                    onLongClick = {
+                                        val prog = tile.programme
+                                        if (prog != null) {
+                                            bridge.stopPreview()
+                                            stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog.startMs)
+                                            onOpenProgramme(tile.channel, prog)
+                                        } else {
+                                            optionsChannel = tile.channel
+                                        }
+                                    },
                                 )
                             }
-                        }
-                    }
-
-                    // Pasek szybkich filtrow kategorii + Filtry grup
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                        contentPadding = PaddingValues(top = NuvioSpacing.Space4),
-                    ) {
-                        item {
-                            NuvioButton(
-                                label = stringResource(R.string.nuvio_filter_all),
-                                kind = NuvioButtonKind.Chip,
-                                selected = activeFilterId == FILTER_ALL,
-                                onClick = { pendingFilterId = FILTER_ALL; activeFilterId = FILTER_ALL },
-                                onFocus = { if (it) pendingFilterId = FILTER_ALL },
-                            )
-                        }
-                        item {
-                            NuvioButton(
-                                label = stringResource(R.string.nuvio_filter_fav),
-                                kind = NuvioButtonKind.Chip,
-                                selected = activeFilterId == FILTER_FAV,
-                                onClick = { pendingFilterId = FILTER_FAV; activeFilterId = FILTER_FAV },
-                                onFocus = { if (it) pendingFilterId = FILTER_FAV },
-                            )
-                        }
-                        item {
-                            NuvioButton(
-                                label = stringResource(R.string.nuvio_filter_continue),
-                                kind = NuvioButtonKind.Chip,
-                                selected = activeFilterId == FILTER_CONTINUE,
-                                onClick = { pendingFilterId = FILTER_CONTINUE; activeFilterId = FILTER_CONTINUE },
-                                onFocus = { if (it) pendingFilterId = FILTER_CONTINUE },
-                            )
-                        }
-                        items(categories.take(25), key = { it.id }) { cat ->
-                            if (cat.id !in disabledCats) {
-                                NuvioButton(
-                                    label = cat.name,
-                                    kind = NuvioButtonKind.Chip,
-                                    selected = activeFilterId == cat.id,
-                                    onClick = { pendingFilterId = cat.id; activeFilterId = cat.id },
-                                    onFocus = { if (it) pendingFilterId = cat.id },
-                                )
-                            }
-                        }
-                        item {
-                            val hiddenCatCount = disabledCats.size
-                            NuvioButton(
-                                label = if (hiddenCatCount > 0) stringResource(R.string.nuvio_filter_groups_count, hiddenCatCount)
-                                else stringResource(R.string.nuvio_filter_groups),
-                                icon = "filter",
-                                kind = NuvioButtonKind.Chip,
-                                onClick = { filtersOpen = true },
-                            )
                         }
                     }
                 }
             }
 
-            // 3. Siatka EPG (166 dp kolumna kanalow, 220 dp / 30 min, 105 min okno, czerwona linia teraz 2 dp)
+            // Pasek filtrow kategorii + Filtry grup + Kraj i jezyk
+            LazyRow(
+                modifier = Modifier.onFocusChanged { if (it.hasFocus) gridFocused = false },
+                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                contentPadding = PaddingValues(top = NuvioSpacing.Space4),
+            ) {
+                item {
+                    NuvioButton(
+                        label = stringResource(R.string.nuvio_filter_all),
+                        kind = NuvioButtonKind.Chip,
+                        selected = activeFilterId == FILTER_ALL,
+                        onClick = { pendingFilterId = FILTER_ALL; activeFilterId = FILTER_ALL },
+                        onFocus = { if (it) pendingFilterId = FILTER_ALL },
+                    )
+                }
+                item {
+                    NuvioButton(
+                        label = stringResource(R.string.nuvio_filter_fav),
+                        kind = NuvioButtonKind.Chip,
+                        selected = activeFilterId == FILTER_FAV,
+                        onClick = { pendingFilterId = FILTER_FAV; activeFilterId = FILTER_FAV },
+                        onFocus = { if (it) pendingFilterId = FILTER_FAV },
+                    )
+                }
+                item {
+                    NuvioButton(
+                        label = stringResource(R.string.nuvio_filter_continue),
+                        kind = NuvioButtonKind.Chip,
+                        selected = activeFilterId == FILTER_CONTINUE,
+                        onClick = { pendingFilterId = FILTER_CONTINUE; activeFilterId = FILTER_CONTINUE },
+                        onFocus = { if (it) pendingFilterId = FILTER_CONTINUE },
+                    )
+                }
+                items(categories.take(25), key = { it.id }) { cat ->
+                    if (cat.id !in disabledCats) {
+                        NuvioButton(
+                            label = cat.name,
+                            kind = NuvioButtonKind.Chip,
+                            selected = activeFilterId == cat.id,
+                            onClick = { pendingFilterId = cat.id; activeFilterId = cat.id },
+                            onFocus = { if (it) pendingFilterId = cat.id },
+                        )
+                    }
+                }
+                item {
+                    val hiddenCatCount = disabledCats.size
+                    NuvioButton(
+                        label = if (hiddenCatCount > 0) stringResource(R.string.nuvio_filter_groups_count, hiddenCatCount)
+                        else stringResource(R.string.nuvio_filter_groups),
+                        icon = "filter",
+                        kind = NuvioButtonKind.Chip,
+                        onClick = { filtersOpen = true },
+                    )
+                }
+                item {
+                    val countrySelected = !prefs.preferredCountry.equals("ALL", ignoreCase = true)
+                    val cLabel = if (countrySelected) stringResource(R.string.nuvio_filter_country_val, prefs.preferredCountry)
+                    else stringResource(R.string.nuvio_filter_country)
+                    NuvioButton(
+                        label = cLabel,
+                        icon = "globe",
+                        kind = NuvioButtonKind.Chip,
+                        selected = countrySelected || countryOpen,
+                        onClick = { countryOpen = true },
+                    )
+                }
+            }
+
+            // 3. Os czasu (EpgRuler) + Siatka EPG przewijana w poziomie (od archiwum do +3 dni)
             if (!loadingChannels && channels.isEmpty()) {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = NuvioSpacing.Space20),
@@ -555,10 +733,19 @@ fun NuvioLiveTvScreen(
                 }
             } else {
                 val nowMs = nowMsTick
-                val slotDpPerMin = NuvioSize.EpgSlotW / EPG_SLOT_MINUTES
-                val timelineWidth = slotDpPerMin * EPG_WINDOW_MINUTES.toFloat()
+                val watchByKey = remember(watchRecords) { watchRecords.associateBy { it.key } }
+                val minArchiveMs = nowMs - maxCatchupDays * 86_400_000L
+                val maxFutureMs = nowMs + MAX_FUTURE_DAYS * 86_400_000L
                 val fadeLeftBrush = remember(p.bg) { NuvioGradient.epgFadeLeft(p.bg) }
                 val fadeRightBrush = remember(p.bg) { NuvioGradient.epgFadeRight(p.bg) }
+
+                EpgRuler(
+                    winStartMs = winStartMs,
+                    spanMinutes = EPG_WINDOW_MINUTES,
+                    nowMs = nowMs,
+                    timeFmt = timeFmt,
+                    dayFmt = dayFmt,
+                )
 
                 LazyColumn(
                     state = gridListState,
@@ -570,8 +757,28 @@ fun NuvioLiveTvScreen(
                         val rowProgs = rowGuides[ch.id].orEmpty()
                         val isActiveRow = selectedChannel?.id == ch.id
                         val unavail = (unavailableUntil[ch.id] ?: 0L) > nowMs
+                        val guideFr = remember(ch.id) {
+                            rowGuideRequesters.getOrPut(ch.id) { FocusRequester() }
+                        }
+
                         Row(
-                            Modifier.fillMaxWidth().height(NuvioSize.EpgRowH),
+                            Modifier
+                                .fillMaxWidth()
+                                .height(NuvioSize.EpgRowH)
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (ev.key) {
+                                        Key.ChannelUp, Key.PageUp -> {
+                                            moveChannelFocus(rowIndex, -6)
+                                            true
+                                        }
+                                        Key.ChannelDown, Key.PageDown -> {
+                                            moveChannelFocus(rowIndex, 6)
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                },
                             horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -580,111 +787,74 @@ fun NuvioLiveTvScreen(
                                 unavailable = unavail,
                                 focusRequester = if (rowIndex == 0) initialChannelFocus else null,
                                 onFocus = {
+                                    gridFocused = true
                                     selectedChannel = ch
-                                    selectedProgramme = rowProgs.firstOrNull { it.isLiveAt(nowMs) } ?: rowProgs.firstOrNull()
+                                    selectedProgramme = rowProgs.firstOrNull { focusTimeMs in it.startMs until it.stopMs }
+                                        ?: rowProgs.firstOrNull { it.isLiveAt(nowMs) }
+                                        ?: rowProgs.firstOrNull()
                                 },
                                 onClick = {
                                     bridge.stopPreview()
+                                    stateStore.saveReturnFocus("GUIDE", ch.id, selectedProgramme?.startMs ?: nowMs)
                                     onPlayLive(ch, channels)
                                 },
                                 onLongClick = { optionsChannel = ch },
                             )
 
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(NuvioSize.EpgCellH)
-                                    .clip(RoundedCornerShape(NuvioRadius.Radius16)),
-                            ) {
-                                if (rowProgs.isEmpty()) {
-                                    EpgProgramCell(
-                                        channel = ch,
-                                        programme = null,
-                                        width = timelineWidth,
-                                        nowMs = nowMs,
-                                        timeFmt = timeFmt,
-                                        onFocus = {
-                                            selectedChannel = ch
-                                            selectedProgramme = null
-                                        },
-                                        onClick = {
-                                            bridge.stopPreview()
-                                            onPlayLive(ch, channels)
-                                        },
-                                        onLongClick = { optionsChannel = ch },
-                                    )
-                                } else {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4)) {
-                                        itemsIndexed(rowProgs, key = { idx, it -> "${it.id}_${it.startMs}_$idx" }) { _, pr ->
-                                            val clipStart = maxOf(pr.startMs, windowStartMs)
-                                            val clipStop = minOf(pr.stopMs, windowEndMs)
-                                            val mins = ((clipStop - clipStart) / 60_000f).coerceAtLeast(12f)
-                                            val cellW = (slotDpPerMin * mins).coerceIn(110.dp, timelineWidth)
-                                            EpgProgramCell(
-                                                channel = ch,
-                                                programme = pr,
-                                                width = cellW,
-                                                nowMs = nowMs,
-                                                timeFmt = timeFmt,
-                                                onFocus = {
-                                                    selectedChannel = ch
-                                                    selectedProgramme = pr
-                                                },
-                                                onClick = {
-                                                    when {
-                                                        pr.isLiveAt(nowMs) -> {
-                                                            bridge.stopPreview()
-                                                            onPlayLive(ch, channels)
-                                                        }
-                                                        pr.isPastAt(nowMs) && ch.catchup -> {
-                                                            bridge.stopPreview()
-                                                            onPlayArchive(ch, pr, 0L)
-                                                        }
-                                                        else -> programmeSheet = ch to pr
-                                                    }
-                                                },
-                                                onLongClick = { programmeSheet = ch to pr },
-                                            )
-                                        }
+                            EpgGuideRow(
+                                channel = ch,
+                                programmes = rowProgs,
+                                winStartMs = winStartMs,
+                                windowEndMs = windowEndMs,
+                                nowMs = nowMs,
+                                focusTimeMs = focusTimeMs,
+                                selectedStartMs = if (isActiveRow) selStartMs else null,
+                                isActiveRow = isActiveRow,
+                                timeFmt = timeFmt,
+                                reminders = reminders,
+                                watchRecords = watchByKey,
+                                fadeLeftBrush = fadeLeftBrush,
+                                fadeRightBrush = fadeRightBrush,
+                                focusRequester = guideFr,
+                                minTimeMs = if (ch.catchup) minArchiveMs else (nowMs - 6 * 3_600_000L),
+                                maxTimeMs = maxFutureMs,
+                                onFocused = { picked ->
+                                    gridFocused = true
+                                    selectedChannel = ch
+                                    selectedProgramme = picked
+                                    if (picked != null) {
+                                        selStartMs = picked.startMs
+                                        focusTimeMs = ((picked.startMs + picked.stopMs) / 2L).coerceIn(winStartMs, windowEndMs)
                                     }
-                                }
-
-                                // Czerwona linia bieżącego czasu 2 dp
-                                if (nowMs in windowStartMs..windowEndMs) {
-                                    val nowMins = (nowMs - windowStartMs) / 60_000f
-                                    Box(
-                                        Modifier
-                                            .offset(x = slotDpPerMin * nowMins)
-                                            .width(NuvioSize.Stroke2)
-                                            .fillMaxHeight()
-                                            .background(p.live),
-                                    )
-                                }
-
-                                // Krawędziowe gradienty 64 dp + szewrony tylko dla aktywnego wiersza.
-                                if (isActiveRow) {
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.CenterStart)
-                                            .width(64.dp)
-                                            .fillMaxHeight()
-                                            .background(fadeLeftBrush),
-                                        contentAlignment = Alignment.CenterStart,
-                                    ) {
-                                        NuvioIcon("chevron-left", size = NuvioSize.Icon16, tint = p.text70)
+                                },
+                                onStepTime = { nextProg, nextFocusMs, nextWinStartMs ->
+                                    selectedChannel = ch
+                                    selectedProgramme = nextProg
+                                    selStartMs = nextProg?.startMs
+                                    focusTimeMs = nextFocusMs
+                                    winStartMs = nextWinStartMs
+                                },
+                                onClick = { prog ->
+                                    bridge.stopPreview()
+                                    stateStore.saveReturnFocus("GUIDE", ch.id, prog?.startMs ?: nowMs)
+                                    when {
+                                        prog == null -> onPlayLive(ch, channels)
+                                        prog.isLiveAt(nowMs) -> onPlayLive(ch, channels)
+                                        prog.isPastAt(nowMs) && ch.catchup -> onPlayArchive(ch, prog, 0L)
+                                        else -> onOpenProgramme(ch, prog)
                                     }
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.CenterEnd)
-                                            .width(64.dp)
-                                            .fillMaxHeight()
-                                            .background(fadeRightBrush),
-                                        contentAlignment = Alignment.CenterEnd,
-                                    ) {
-                                        NuvioIcon("chevron-right", size = NuvioSize.Icon16, tint = p.text70)
+                                },
+                                onLongClick = { prog ->
+                                    if (prog != null) {
+                                        bridge.stopPreview()
+                                        stateStore.saveReturnFocus("GUIDE", ch.id, prog.startMs)
+                                        onOpenProgramme(ch, prog)
+                                    } else {
+                                        optionsChannel = ch
                                     }
-                                }
-                            }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
@@ -703,10 +873,12 @@ fun NuvioLiveTvScreen(
                 onToggleFavorite = { bridge.toggleFavorite(ch.id) },
                 onPlayLive = {
                     bridge.stopPreview()
+                    stateStore.saveReturnFocus("GUIDE", ch.id, nowMsTick)
                     onPlayLive(ch, channels)
                 },
                 onPlayArchive = { prog ->
                     bridge.stopPreview()
+                    stateStore.saveReturnFocus("GUIDE", ch.id, prog.startMs)
                     onPlayArchive(ch, prog, 0L)
                 },
                 onDismiss = { optionsChannel = null },
@@ -721,25 +893,290 @@ fun NuvioLiveTvScreen(
                 onDismiss = { filtersOpen = false },
             )
         }
-        programmeSheet?.let { (ch, pr) ->
-            val key = "${ch.id}|${pr.startMs}|${pr.title}"
-            NuvioProgrammePanel(
-                channel = ch,
-                programme = pr,
-                repo = repo,
-                stateStore = stateStore,
-                catchupDepth = catchupDepth,
-                inMyListInitial = stateStore.isInMyList(key),
-                onPlayLive = { target ->
-                    bridge.stopPreview()
-                    onPlayLive(target, channels)
+        if (countryOpen) {
+            NuvioCountryPanel(
+                preferredCountry = prefs.preferredCountry,
+                onlyPreferred = prefs.onlyPreferredCountry,
+                onSelectCountry = { code ->
+                    stateStore.updatePrefs {
+                        it.copy(
+                            preferredCountry = code,
+                            onlyPreferredCountry = if (code.equals("ALL", true)) false else it.onlyPreferredCountry,
+                        )
+                    }
                 },
-                onPlayArchive = { targetCh, targetProg ->
-                    bridge.stopPreview()
-                    onPlayArchive(targetCh, targetProg, 0L)
+                onToggleOnly = {
+                    stateStore.updatePrefs { it.copy(onlyPreferredCountry = !it.onlyPreferredCountry) }
                 },
-                onDismiss = { programmeSheet = null },
+                onDismiss = { countryOpen = false },
             )
+        }
+    }
+}
+
+@Composable
+private fun EpgRuler(
+    winStartMs: Long,
+    spanMinutes: Long,
+    nowMs: Long,
+    timeFmt: SimpleDateFormat,
+    dayFmt: SimpleDateFormat,
+) {
+    val p = NuvioColor
+    val totalMs = spanMinutes * 60_000L
+    val isDifferentDay = abs(winStartMs - nowMs) > 6 * 3_600_000L
+    Row(
+        Modifier.fillMaxWidth().height(22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(NuvioSize.EpgChannelCol), contentAlignment = Alignment.CenterStart) {
+            NuvioText(
+                text = if (isDifferentDay) dayFmt.format(Date(winStartMs)) else stringResource(R.string.nuvio_epg_now),
+                variant = NuvioTextVariant.CaptionRegular,
+                tone = if (isDifferentDay) NuvioTone.Archive else NuvioTone.Secondary,
+                lines = 1,
+                modifier = Modifier.padding(start = NuvioSpacing.Space8),
+            )
+        }
+        Spacer(Modifier.width(NuvioSpacing.Space8))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            val dpPerMs = maxWidth.value / totalMs.toFloat()
+            val ticks = remember(winStartMs, spanMinutes) {
+                val firstTick = snapHalfHour(winStartMs)
+                val out = ArrayList<Long>(6)
+                var t = firstTick
+                val end = winStartMs + totalMs
+                while (t < end - 10 * 60_000L) {
+                    if (t >= winStartMs - 60_000L) out.add(t)
+                    t += EPG_STEP_MINUTES * 60_000L
+                }
+                out
+            }
+            for (tick in ticks) {
+                val offsetDp = ((tick - winStartMs).coerceAtLeast(0L) * dpPerMs).dp
+                NuvioText(
+                    text = timeFmt.format(Date(tick)),
+                    variant = NuvioTextVariant.CaptionRegular,
+                    tone = NuvioTone.Secondary,
+                    lines = 1,
+                    modifier = Modifier.offset(x = offsetDp),
+                )
+            }
+            if (nowMs in winStartMs..(winStartMs + totalMs)) {
+                val nowDp = ((nowMs - winStartMs) * dpPerMs).dp
+                Box(
+                    Modifier
+                        .offset(x = nowDp)
+                        .width(NuvioSize.Stroke2)
+                        .height(10.dp)
+                        .align(Alignment.BottomStart)
+                        .background(p.live),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpgGuideRow(
+    channel: NuvioChannel,
+    programmes: List<NuvioProgramme>,
+    winStartMs: Long,
+    windowEndMs: Long,
+    nowMs: Long,
+    focusTimeMs: Long,
+    selectedStartMs: Long?,
+    isActiveRow: Boolean,
+    timeFmt: SimpleDateFormat,
+    reminders: List<pl.iptv.owntv.uinuvio.engine.NuvioReminder>,
+    watchRecords: Map<String, pl.iptv.owntv.uinuvio.engine.NuvioWatchRecord>,
+    fadeLeftBrush: androidx.compose.ui.graphics.Brush,
+    fadeRightBrush: androidx.compose.ui.graphics.Brush,
+    focusRequester: FocusRequester,
+    minTimeMs: Long,
+    maxTimeMs: Long,
+    onFocused: (NuvioProgramme?) -> Unit,
+    onStepTime: (NuvioProgramme?, Long, Long) -> Unit,
+    onClick: (NuvioProgramme?) -> Unit,
+    onLongClick: (NuvioProgramme?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = NuvioColor
+    var rowFocused by remember { mutableStateOf(false) }
+    val totalWindowMs = (windowEndMs - winStartMs).coerceAtLeast(60_000L)
+    val visibleProgs = remember(programmes, winStartMs, windowEndMs) {
+        programmes.filter { it.stopMs > winStartMs && it.startMs < windowEndMs }
+    }
+    val activeProg = remember(visibleProgs, selectedStartMs, focusTimeMs, nowMs, rowFocused) {
+        when {
+            rowFocused && selectedStartMs != null -> visibleProgs.firstOrNull { it.startMs == selectedStartMs }
+            else -> null
+        } ?: visibleProgs.firstOrNull { focusTimeMs in it.startMs until it.stopMs }
+            ?: visibleProgs.firstOrNull { it.isLiveAt(nowMs) }
+            ?: visibleProgs.firstOrNull()
+    }
+
+    BoxWithConstraints(
+        modifier
+            .height(NuvioSize.EpgCellH)
+            .clip(RoundedCornerShape(NuvioRadius.Radius16))
+            .nuvioOk(
+                focusRequester = focusRequester,
+                onFocus = { f ->
+                    rowFocused = f
+                    if (f) onFocused(activeProg)
+                },
+                onLongClick = { onLongClick(activeProg) },
+                onClick = { onClick(activeProg) },
+            )
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionRight -> {
+                        val curIdx = if (activeProg != null) programmes.indexOfFirst { it.startMs == activeProg.startMs } else -1
+                        val nextProg = if (curIdx in 0 until programmes.lastIndex) programmes[curIdx + 1] else null
+                        if (nextProg != null && nextProg.startMs < maxTimeMs) {
+                            val nextWinStart = if (nextProg.stopMs > windowEndMs - 10 * 60_000L) {
+                                (snapHalfHour(nextProg.startMs) - 30 * 60_000L).coerceAtMost(maxTimeMs - totalWindowMs)
+                            } else {
+                                winStartMs
+                            }
+                            onStepTime(nextProg, ((nextProg.startMs + nextProg.stopMs) / 2L).coerceAtMost(maxTimeMs), nextWinStart)
+                            true
+                        } else if (winStartMs + totalWindowMs < maxTimeMs) {
+                            val shiftedWin = (winStartMs + 60 * 60_000L).coerceAtMost(maxTimeMs - totalWindowMs)
+                            val targetT = (focusTimeMs + 60 * 60_000L).coerceAtMost(maxTimeMs)
+                            val candidate = programmes.firstOrNull { targetT in it.startMs until it.stopMs }
+                                ?: programmes.firstOrNull { it.stopMs > shiftedWin && it.startMs < shiftedWin + totalWindowMs }
+                            onStepTime(candidate, targetT, shiftedWin)
+                            true
+                        } else {
+                            true
+                        }
+                    }
+                    Key.DirectionLeft -> {
+                        val curIdx = if (activeProg != null) programmes.indexOfFirst { it.startMs == activeProg.startMs } else -1
+                        val prevProg = if (curIdx > 0) programmes[curIdx - 1] else null
+                        if (prevProg != null && prevProg.stopMs > minTimeMs) {
+                            val prevWinStart = if (prevProg.startMs < winStartMs + 10 * 60_000L) {
+                                (snapHalfHour(prevProg.startMs)).coerceAtLeast(minTimeMs)
+                            } else {
+                                winStartMs
+                            }
+                            onStepTime(prevProg, ((prevProg.startMs + prevProg.stopMs) / 2L).coerceAtLeast(minTimeMs), prevWinStart)
+                            true
+                        } else if (winStartMs > minTimeMs) {
+                            val shiftedWin = (winStartMs - 60 * 60_000L).coerceAtLeast(minTimeMs)
+                            val targetT = (focusTimeMs - 60 * 60_000L).coerceAtLeast(minTimeMs)
+                            val candidate = programmes.firstOrNull { targetT in it.startMs until it.stopMs }
+                                ?: programmes.lastOrNull { it.stopMs > shiftedWin && it.startMs < shiftedWin + totalWindowMs }
+                            onStepTime(candidate, targetT, shiftedWin)
+                            true
+                        } else {
+                            // Na lewej granicy przejdź fokusem do kolumny kanałów po lewej
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        val totalDp = maxWidth
+        if (visibleProgs.isEmpty()) {
+            EpgProgramCellView(
+                channel = channel,
+                programme = null,
+                width = totalDp,
+                focused = rowFocused,
+                nowMs = nowMs,
+                timeFmt = timeFmt,
+                reminded = false,
+                watchStatus = null,
+                watchProgress = null,
+            )
+        } else {
+            val dpPerMs = totalDp.value / totalWindowMs.toFloat()
+            Row(
+                Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4),
+            ) {
+                // Ewentualny pusty odstep jesli pierwszy program zaczyna sie po winStartMs
+                val firstClipStart = visibleProgs.first().startMs.coerceAtLeast(winStartMs)
+                if (firstClipStart > winStartMs) {
+                    val gapDp = ((firstClipStart - winStartMs) * dpPerMs).dp
+                    if (gapDp > 2.dp) Spacer(Modifier.width(gapDp))
+                }
+                for ((idx, prog) in visibleProgs.withIndex()) {
+                    val clipStart = prog.startMs.coerceAtLeast(winStartMs)
+                    val clipStop = prog.stopMs.coerceAtMost(windowEndMs)
+                    val cellDp = (((clipStop - clipStart) * dpPerMs) - 3f).coerceAtLeast(48f).dp
+                    val isCellFocused = rowFocused && activeProg?.startMs == prog.startMs
+                    val isReminded = reminders.any { it.channelId == channel.id && it.startMs == prog.startMs }
+                    val showKey = NuvioShowIdentity.normalizeTitle(prog.title)
+                    val epKey = NuvioShowIdentity.episodeKey(prog.title, prog.description, prog.episodeLabel).ifEmpty { showKey }
+                    val wRec = if (showKey.isNotEmpty()) watchRecords["$showKey|$epKey"] else null
+                    val wStatus = wRec?.status
+                    val wProg = if (wRec != null && wRec.durationMs > 0L && wRec.status == NuvioWatchStatus.IN_PROGRESS) {
+                        (wRec.watchedMs.toFloat() / wRec.durationMs.toFloat()).coerceIn(0.03f, 0.98f)
+                    } else null
+
+                    if (idx > 0) {
+                        val prevStop = visibleProgs[idx - 1].stopMs.coerceAtLeast(winStartMs)
+                        if (clipStart > prevStop + 60_000L) {
+                            val midGap = ((clipStart - prevStop) * dpPerMs).dp
+                            if (midGap > 4.dp) Spacer(Modifier.width(midGap))
+                        }
+                    }
+
+                    EpgProgramCellView(
+                        channel = channel,
+                        programme = prog,
+                        width = cellDp,
+                        focused = isCellFocused,
+                        nowMs = nowMs,
+                        timeFmt = timeFmt,
+                        reminded = isReminded,
+                        watchStatus = wStatus,
+                        watchProgress = wProg,
+                    )
+                }
+            }
+        }
+
+        // Czerwona pionowa linia "teraz" 2 dp wzdłuż osi czasu.
+        if (nowMs in winStartMs..windowEndMs) {
+            val nowRatio = ((nowMs - winStartMs).toFloat() / totalWindowMs.toFloat()).coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .offset(x = totalDp * nowRatio)
+                    .width(NuvioSize.Stroke2)
+                    .fillMaxHeight()
+                    .background(p.live),
+            )
+        }
+
+        // Krawędziowe gradienty 64 dp + szewrony tylko dla aktywnego wiersza.
+        if (isActiveRow) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(48.dp)
+                    .fillMaxHeight()
+                    .background(fadeLeftBrush),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                NuvioIcon("chevron-left", size = NuvioSize.Icon16, tint = p.text70)
+            }
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(48.dp)
+                    .fillMaxHeight()
+                    .background(fadeRightBrush),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                NuvioIcon("chevron-right", size = NuvioSize.Icon16, tint = p.text70)
+            }
         }
     }
 }
@@ -796,18 +1233,18 @@ private fun EpgChannelCell(
 }
 
 @Composable
-private fun EpgProgramCell(
+private fun EpgProgramCellView(
     channel: NuvioChannel,
     programme: NuvioProgramme?,
     width: androidx.compose.ui.unit.Dp,
+    focused: Boolean,
     nowMs: Long,
     timeFmt: SimpleDateFormat,
-    onFocus: () -> Unit,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    reminded: Boolean,
+    watchStatus: NuvioWatchStatus?,
+    watchProgress: Float?,
 ) {
     val p = NuvioColor
-    var focused by remember { mutableStateOf(false) }
     val live = programme?.isLiveAt(nowMs) == true
     val arch = programme != null && programme.isPastAt(nowMs) && channel.catchup
     val shape = RoundedCornerShape(NuvioRadius.Radius16)
@@ -822,31 +1259,68 @@ private fun EpgProgramCell(
         modifier = Modifier
             .width(width)
             .height(NuvioSize.EpgCellH)
-            .nuvioOk(onFocus = { focused = it; if (it) onFocus() }, onLongClick = onLongClick, onClick = onClick)
             .nuvioFocusLook(NuvioFocusStyle.Fill, focused, shape)
             .border(if (live && !focused) NuvioSize.Stroke1 else 0.dp, if (live && !focused) p.lineStrong else p.bg.copy(alpha = 0f), shape)
             .background(bg, shape)
             .alpha(if (programme != null && programme.isPastAt(nowMs) && !arch) 0.55f else 1f),
     ) {
-        Row(
-            Modifier.fillMaxSize().padding(horizontal = NuvioSpacing.Space12),
-            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NuvioText(
-                text = programme?.title ?: stringResource(R.string.nuvio_guide_empty),
-                variant = NuvioTextVariant.BodySmall,
-                tone = if (focused) NuvioTone.OnFocus else NuvioTone.Primary,
-                lines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            if (programme != null) {
+        Box(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = NuvioSpacing.Space12),
+                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 NuvioText(
-                    text = timeFmt.format(Date(programme.startMs)),
-                    variant = NuvioTextVariant.CaptionRegular,
-                    tone = if (focused) NuvioTone.OnFocus70 else NuvioTone.Secondary,
+                    text = programme?.title ?: stringResource(R.string.nuvio_guide_empty),
+                    variant = NuvioTextVariant.BodySmall,
+                    tone = if (focused) NuvioTone.OnFocus else NuvioTone.Primary,
                     lines = 1,
+                    modifier = Modifier.weight(1f),
                 )
+                if (watchStatus == NuvioWatchStatus.WATCHED) {
+                    NuvioIcon(
+                        name = "check",
+                        size = NuvioSize.Icon16,
+                        tint = if (focused) p.onFocus70 else p.archive,
+                    )
+                } else if (reminded) {
+                    NuvioIcon(
+                        name = "bell",
+                        size = NuvioSize.Icon16,
+                        tint = if (focused) p.onFocus else p.delay,
+                    )
+                } else if (programme?.episodeLabel != null && !programme.isPastAt(nowMs) && width > 130.dp) {
+                    NuvioText(
+                        text = programme.episodeLabel,
+                        variant = NuvioTextVariant.CaptionRegular,
+                        tone = if (focused) NuvioTone.OnFocus70 else NuvioTone.Archive,
+                        lines = 1,
+                    )
+                }
+                if (programme != null && width > 96.dp) {
+                    NuvioText(
+                        text = timeFmt.format(Date(programme.startMs)),
+                        variant = NuvioTextVariant.CaptionRegular,
+                        tone = if (focused) NuvioTone.OnFocus70 else NuvioTone.Secondary,
+                        lines = 1,
+                    )
+                }
+            }
+            if (watchProgress != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(p.line),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(watchProgress)
+                            .fillMaxHeight()
+                            .background(if (focused) p.onFocus else p.sliderFill),
+                    )
+                }
             }
         }
     }

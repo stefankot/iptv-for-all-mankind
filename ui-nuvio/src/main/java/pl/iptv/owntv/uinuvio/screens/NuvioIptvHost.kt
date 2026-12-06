@@ -1,8 +1,12 @@
 package pl.iptv.owntv.uinuvio.screens
 
 import android.os.SystemClock
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -11,9 +15,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import pl.iptv.owntv.ext.automation.ExtUiBenchBus
@@ -21,11 +28,22 @@ import pl.iptv.owntv.ext.memory.PhysicalMemoryRegulator
 import pl.iptv.owntv.ext.merge.LiveUnionFindMerger
 import pl.iptv.owntv.ext.merge.VodSqlStreamMerger
 import pl.iptv.owntv.ext.player.FailoverAndArchiveRouter
+import pl.iptv.owntv.uinuvio.R
 import pl.iptv.owntv.uinuvio.catchup.NuvioAiringRace
 import pl.iptv.owntv.uinuvio.catchup.NuvioArchiveOffer
 import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupDepth
 import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupUrls
 import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
+import pl.iptv.owntv.uinuvio.catchup.NuvioProgrammeMetaResolver
+import pl.iptv.owntv.uinuvio.ds.NuvioIcon
+import pl.iptv.owntv.uinuvio.ds.NuvioColor
+import pl.iptv.owntv.uinuvio.ds.NuvioRadius
+import pl.iptv.owntv.uinuvio.ds.NuvioSize
+import pl.iptv.owntv.uinuvio.ds.NuvioSpacing
+import pl.iptv.owntv.uinuvio.ds.NuvioSurface
+import pl.iptv.owntv.uinuvio.ds.NuvioSurfaceKind
+import pl.iptv.owntv.uinuvio.ds.NuvioText
+import pl.iptv.owntv.uinuvio.ds.NuvioTextVariant
 import pl.iptv.owntv.uinuvio.ds.NuvioTheme
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
@@ -33,11 +51,15 @@ import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
 import pl.iptv.owntv.uinuvio.engine.NuvioRamGuard
 import pl.iptv.owntv.uinuvio.engine.NuvioRecentEntry
+import pl.iptv.owntv.uinuvio.engine.NuvioReminder
 import pl.iptv.owntv.uinuvio.engine.NuvioStartDestination
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
 import tv.own.owntv.core.database.OwnTVDatabase
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private enum class NuvioDest { GUIDE, DISCOVER, SEARCH, RECENTS, SETTINGS, PLAYER }
+private enum class NuvioDest { GUIDE, DISCOVER, SEARCH, RECENTS, SETTINGS, PLAYER, PROGRAMME }
 
 @Composable
 fun NuvioIptvHost(
@@ -56,6 +78,7 @@ fun NuvioIptvHost(
     val airingRace: NuvioAiringRace = koinInject()
     val archiveOffer: NuvioArchiveOffer = koinInject()
     val coverResolver: NuvioCoverResolver = koinInject()
+    val metaResolver: NuvioProgrammeMetaResolver = koinInject()
     val memoryRegulator: PhysicalMemoryRegulator = koinInject()
     val router: FailoverAndArchiveRouter = koinInject()
     val liveMerger: LiveUnionFindMerger = koinInject()
@@ -74,7 +97,11 @@ fun NuvioIptvHost(
     }
     var searchSeedQuery by remember { mutableStateOf("") }
     var activeChannel by remember { mutableStateOf<NuvioChannel?>(null) }
+    var activeChannelList by remember { mutableStateOf<List<NuvioChannel>>(emptyList()) }
     var activeArchiveProg by remember { mutableStateOf<NuvioProgramme?>(null) }
+    var detailTarget by remember { mutableStateOf<Pair<NuvioChannel, NuvioProgramme>?>(null) }
+    var detailReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
+    var activeReminder by remember { mutableStateOf<NuvioReminder?>(null) }
     var drawnReported by remember { mutableStateOf(false) }
 
     fun markDrawnOnce() {
@@ -89,6 +116,7 @@ fun NuvioIptvHost(
         bridge.stopPreview()
         archiveOffer.clear()
         activeChannel = channel
+        if (zapList.isNotEmpty()) activeChannelList = zapList
         activeArchiveProg = null
         stateStore.recordRecent(
             NuvioRecentEntry(
@@ -132,6 +160,31 @@ fun NuvioIptvHost(
             )
             ExtUiBenchBus.recordMetric("play_catchup_launched_ms", 0L, "ch=${targetCh.displayName} prog=${targetProg.title}")
             dest = NuvioDest.PLAYER
+        }
+    }
+
+    fun openProgramme(channel: NuvioChannel, programme: NuvioProgramme, from: NuvioDest) {
+        bridge.stopPreview()
+        if (from == NuvioDest.PLAYER) bridge.exitPlayer()
+        detailTarget = channel to programme
+        detailReturnDest = from
+        dest = NuvioDest.PROGRAMME
+    }
+
+    LaunchedEffect(prefs.remindersEnabled) {
+        if (!prefs.remindersEnabled) {
+            activeReminder = null
+            return@LaunchedEffect
+        }
+        while (true) {
+            val due = stateStore.dueReminder(System.currentTimeMillis())
+            if (due != null) {
+                activeReminder = due
+                delay(10_000L)
+                stateStore.dismissReminder(due.key)
+                activeReminder = null
+            }
+            delay(30_000L)
         }
     }
 
@@ -184,6 +237,37 @@ fun NuvioIptvHost(
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
                                 dest = NuvioDest.SETTINGS
                             }
+                            "PROGRAMME" -> {
+                                bridge.stopPreview()
+                                if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
+                                val now = System.currentTimeMillis()
+                                val srcs = repo.activeSources().map { it.id }
+                                val sampleChs = repo.loadChannelsWindow(srcs, limit = 16)
+                                var pickedPair: Pair<NuvioChannel, NuvioProgramme>? = null
+                                for (c in sampleChs) {
+                                    val row = repo.loadGuideRow(c, now - 6L * 3_600_000L, now + 6L * 3_600_000L, withDescription = true)
+                                    val liveOrFirst = row.firstOrNull { it.isLiveAt(now) } ?: row.firstOrNull()
+                                    if (liveOrFirst != null) {
+                                        pickedPair = c to liveOrFirst
+                                        break
+                                    }
+                                }
+                                val finalPair = pickedPair ?: detailTarget ?: sampleChs.firstOrNull()?.let { c ->
+                                    c to NuvioProgramme(
+                                        id = 0L,
+                                        sourceId = c.sourceId,
+                                        epgChannelId = c.epgChannelId ?: "",
+                                        startMs = now - 1_800_000L,
+                                        stopMs = now + 1_800_000L,
+                                        title = c.displayName,
+                                    )
+                                }
+                                if (finalPair != null) {
+                                    detailTarget = finalPair
+                                    detailReturnDest = NuvioDest.GUIDE
+                                    dest = NuvioDest.PROGRAMME
+                                }
+                            }
                             "PLAY_LIVE" -> {
                                 val srcs = repo.activeSources().map { it.id }
                                 val ch = if (cmd.channelId > 0L) repo.getChannel(cmd.channelId)
@@ -230,6 +314,7 @@ fun NuvioIptvHost(
                         bridge.stopPreview()
                         onOpenClassicSources()
                     },
+                    onOpenProgramme = { ch, prog -> openProgramme(ch, prog, NuvioDest.GUIDE) },
                     onPlayLive = { ch, list -> launchLive(ch, list) },
                     onPlayArchive = { ch, prog, offset -> launchArchive(ch, prog, offset) },
                     onBack = onExitApp,
@@ -246,7 +331,7 @@ fun NuvioIptvHost(
                     onOpenSettings = { dest = NuvioDest.SETTINGS },
                     onPlayLive = { launchLive(it) },
                     onPlayArchive = { ch, prog, off -> launchArchive(ch, prog, off) },
-                    onOpenProgramme = { ch, _ -> launchLive(ch) },
+                    onOpenProgramme = { ch, prog -> openProgramme(ch, prog, NuvioDest.DISCOVER) },
                 )
                 NuvioDest.SEARCH -> NuvioSearchScreen(
                     repo = repo,
@@ -255,7 +340,7 @@ fun NuvioIptvHost(
                     onBack = { dest = NuvioDest.GUIDE },
                     onPlayLive = { launchLive(it) },
                     onPlayArchive = { ch, prog -> launchArchive(ch, prog, 0L) },
-                    onOpenProgramme = { ch, _ -> launchLive(ch) },
+                    onOpenProgramme = { ch, prog -> openProgramme(ch, prog, NuvioDest.SEARCH) },
                 )
                 NuvioDest.RECENTS -> NuvioRecentsScreen(
                     repo = repo,
@@ -270,7 +355,7 @@ fun NuvioIptvHost(
                     onOpenSettings = { dest = NuvioDest.SETTINGS },
                     onPlayLive = { launchLive(it) },
                     onPlayArchive = { ch, prog, off -> launchArchive(ch, prog, off) },
-                    onOpenProgramme = { ch, _ -> launchLive(ch) },
+                    onOpenProgramme = { ch, prog -> openProgramme(ch, prog, NuvioDest.RECENTS) },
                 )
                 NuvioDest.SETTINGS -> NuvioSettingsScreen(
                     stateStore = stateStore,
@@ -279,11 +364,31 @@ fun NuvioIptvHost(
                     liveMerger = liveMerger,
                     vodMerger = vodMerger,
                     db = db,
+                    metaResolver = metaResolver,
                     onBack = { dest = NuvioDest.GUIDE },
                     onOpenSources = onOpenClassicSources,
                     onOpenClassicSettings = onOpenClassicSettings,
                     onSwitchClassicUi = onSwitchToClassicUi,
                 )
+                NuvioDest.PROGRAMME -> {
+                    val target = detailTarget
+                    if (target == null) {
+                        dest = NuvioDest.GUIDE
+                    } else {
+                        NuvioProgrammeDetailScreen(
+                            channel = target.first,
+                            programme = target.second,
+                            repo = repo,
+                            stateStore = stateStore,
+                            catchupDepth = catchupDepth,
+                            coverResolver = coverResolver,
+                            metaResolver = metaResolver,
+                            onPlayLive = { ch -> launchLive(ch) },
+                            onPlayArchive = { ch, pr, off -> launchArchive(ch, pr, off) },
+                            onBack = { dest = detailReturnDest },
+                        )
+                    }
+                }
                 NuvioDest.PLAYER -> {
                     val ch = activeChannel
                     if (ch == null) {
@@ -292,11 +397,13 @@ fun NuvioIptvHost(
                         NuvioLivePlayerOverlay(
                             initialChannel = ch,
                             initialArchiveProgramme = activeArchiveProg,
+                            channelList = activeChannelList,
                             repo = repo,
                             stateStore = stateStore,
                             bridge = bridge,
                             catchupDepth = catchupDepth,
                             archiveOffer = archiveOffer,
+                            onOpenProgrammeDetail = { dCh, dPr -> openProgramme(dCh, dPr, NuvioDest.PLAYER) },
                             onPlayLive = { launchLive(it) },
                             onPlayArchive = { tch, tpr, off -> launchArchive(tch, tpr, off) },
                             onExitPlayer = { dest = NuvioDest.GUIDE },
@@ -306,6 +413,34 @@ fun NuvioIptvHost(
             }
             if (dest == NuvioDest.RECENTS && !drawnReported) {
                 LaunchedEffect(Unit) { markDrawnOnce() }
+            }
+            activeReminder?.let { rem ->
+                val tFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+                NuvioSurface(
+                    kind = NuvioSurfaceKind.Panel,
+                    shape = RoundedCornerShape(NuvioRadius.Radius16),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(NuvioSpacing.Space40),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = NuvioSpacing.Space16, vertical = NuvioSpacing.Space12),
+                        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NuvioIcon("bell", size = NuvioSize.Icon20, tint = NuvioColor.delay)
+                        NuvioText(
+                            text = stringResource(
+                                R.string.nuvio_reminder_soon,
+                                rem.title,
+                                rem.channelName,
+                                tFmt.format(Date(rem.startMs)),
+                            ),
+                            variant = NuvioTextVariant.Label,
+                            lines = 1,
+                        )
+                    }
+                }
             }
         }
     }

@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import pl.iptv.owntv.uinuvio.R
 import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
@@ -43,9 +44,11 @@ import pl.iptv.owntv.uinuvio.ds.NuvioTextVariant
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
+import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
 import pl.iptv.owntv.uinuvio.engine.NuvioTile
 import pl.iptv.owntv.uinuvio.engine.NuvioTileMark
+import pl.iptv.owntv.uinuvio.engine.NuvioWatchStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,22 +72,28 @@ fun NuvioDiscoverScreen(
     BackHandler(onBack = onBack)
 
     var loading by remember { mutableStateOf(true) }
+    val prefs by stateStore.prefs.collectAsStateWithLifecycle()
+    val followedShows by stateStore.followedShows.collectAsStateWithLifecycle()
     var favTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var liveTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
+    var newEpsTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
+    var eveningTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var archiveTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
+    var followedTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var resumeTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var myListTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     val resolvedCovers = remember { mutableStateMapOf<String, String>() }
     val firstFocus = remember { FocusRequester() }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    LaunchedEffect(favoriteIds) {
+    LaunchedEffect(favoriteIds, followedShows, prefs.hiddenDiscoverRows) {
         loading = true
         stateStore.ensureLoaded()
+        val hidden = prefs.hiddenDiscoverRows
         val nowMs = System.currentTimeMillis()
         val sources = repo.activeSources().map { it.id }
         val baseChannels = repo.loadChannelsWindow(sources, limit = 36)
-        val favChannels = if (favoriteIds.isNotEmpty()) {
+        val favChannels = if (favoriteIds.isNotEmpty() && "fav" !in hidden) {
             repo.loadChannelsWindow(sources, onlyChannelIds = favoriteIds.take(20), limit = 20)
         } else emptyList()
 
@@ -93,16 +102,73 @@ fun NuvioDiscoverScreen(
                 .firstOrNull { it.isLiveAt(nowMs) }
             NuvioTile(ch, pr, NuvioTileMark.LIVE, pr?.progressAt(nowMs))
         }
-        liveTiles = baseChannels.take(18).mapNotNull { ch ->
-            val pr = repo.loadGuideRow(ch, nowMs - 300_000L, nowMs + 600_000L, withDescription = false)
-                .firstOrNull { it.isLiveAt(nowMs) } ?: return@mapNotNull null
-            NuvioTile(ch, pr, NuvioTileMark.LIVE, pr.progressAt(nowMs))
+        liveTiles = if ("live" !in hidden) {
+            val seenLiveTitles = HashSet<String>()
+            baseChannels.take(24).mapNotNull { ch ->
+                val pr = repo.loadGuideRow(ch, nowMs - 300_000L, nowMs + 600_000L, withDescription = false)
+                    .firstOrNull { it.isLiveAt(nowMs) } ?: return@mapNotNull null
+                val titleKey = NuvioShowIdentity.normalizeTitle(pr.title)
+                if (titleKey.isNotEmpty() && !seenLiveTitles.add(titleKey)) return@mapNotNull null
+                NuvioTile(ch, pr, NuvioTileMark.LIVE, pr.progressAt(nowMs))
+            }.take(16)
+        } else emptyList()
+
+        eveningTiles = if ("evening" !in hidden) {
+            repo.loadEveningProgrammes(sources, nowMs, limit = 16).map { (ch, pr) ->
+                val mark = if (pr.isLiveAt(nowMs)) NuvioTileMark.LIVE else NuvioTileMark.SOON
+                NuvioTile(ch, pr, mark, progress = if (mark == NuvioTileMark.LIVE) pr.progressAt(nowMs) else null)
+            }
+        } else emptyList()
+
+        if (followedShows.isNotEmpty() && ("new_eps" !in hidden || "followed" !in hidden)) {
+            val newEps = ArrayList<NuvioTile>(12)
+            val folList = ArrayList<NuvioTile>(12)
+            for (show in followedShows.take(8)) {
+                val hits = repo.searchProgrammesFts(
+                    query = show.title,
+                    fromMs = nowMs - 7L * 86_400_000L,
+                    toMs = nowMs + 2L * 86_400_000L,
+                    limit = 10,
+                )
+                val bestFollowed = hits.firstOrNull { (ch, pr) ->
+                    pr.isLiveAt(nowMs) || (pr.isPastAt(nowMs) && ch.catchup) || pr.isFutureAt(nowMs)
+                }
+                if (bestFollowed != null && "followed" !in hidden) {
+                    val (ch, pr) = bestFollowed
+                    val mark = when {
+                        pr.isLiveAt(nowMs) -> NuvioTileMark.LIVE
+                        pr.isPastAt(nowMs) && ch.catchup -> NuvioTileMark.ARCHIVE
+                        else -> NuvioTileMark.SOON
+                    }
+                    folList.add(NuvioTile(ch, pr, mark, series = true))
+                }
+                if ("new_eps" !in hidden) {
+                    val unwatched = hits.firstOrNull { (ch, pr) ->
+                        val playable = pr.isLiveAt(nowMs) || (pr.isPastAt(nowMs) && ch.catchup)
+                        val epKey = NuvioShowIdentity.episodeKey(pr.title, pr.description, pr.episodeLabel)
+                        playable && stateStore.watchStatusFor(pr.title, epKey) != NuvioWatchStatus.WATCHED
+                    }
+                    if (unwatched != null) {
+                        val (ch, pr) = unwatched
+                        val mark = if (pr.isLiveAt(nowMs)) NuvioTileMark.LIVE else NuvioTileMark.ARCHIVE
+                        newEps.add(NuvioTile(ch, pr, mark, series = true))
+                    }
+                }
+            }
+            newEpsTiles = newEps
+            followedTiles = folList
+        } else {
+            newEpsTiles = emptyList()
+            followedTiles = emptyList()
         }
-        archiveTiles = baseChannels.filter { it.catchup }.take(16).mapNotNull { ch ->
-            val pr = repo.loadGuideRow(ch, nowMs - 12L * 3_600_000L, nowMs, withDescription = false)
-                .lastOrNull { it.isPastAt(nowMs) } ?: return@mapNotNull null
-            NuvioTile(ch, pr, NuvioTileMark.ARCHIVE)
-        }
+
+        archiveTiles = if ("archive" !in hidden) {
+            baseChannels.filter { it.catchup }.take(16).mapNotNull { ch ->
+                val pr = repo.loadGuideRow(ch, nowMs - 12L * 3_600_000L, nowMs, withDescription = false)
+                    .lastOrNull { it.isPastAt(nowMs) } ?: return@mapNotNull null
+                NuvioTile(ch, pr, NuvioTileMark.ARCHIVE)
+            }
+        } else emptyList()
         resumeTiles = stateStore.resumes.value.filter { it.started }.take(12).mapNotNull { res ->
             val ch = repo.getChannel(res.channelId) ?: return@mapNotNull null
             val pr = NuvioProgramme(
@@ -142,7 +208,7 @@ fun NuvioDiscoverScreen(
         runCatching { firstFocus.requestFocus() }
 
         // Do-uzupelnienie okladek w tle (Semaphore(3) wewnatrz CoverResolvera).
-        val allVisible = (resumeTiles + favTiles + liveTiles + archiveTiles).take(24)
+        val allVisible = (resumeTiles + newEpsTiles + favTiles + liveTiles + eveningTiles + archiveTiles + followedTiles).take(28)
         for (t in allVisible) {
             val pr = t.programme ?: continue
             val url = coverResolver.resolveCover(t.channel, pr)
@@ -186,7 +252,8 @@ fun NuvioDiscoverScreen(
                 verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space20),
                 contentPadding = PaddingValues(bottom = NuvioSpacing.Space24),
             ) {
-                if (resumeTiles.isNotEmpty()) {
+                val hidden = prefs.hiddenDiscoverRows
+                if (resumeTiles.isNotEmpty() && "resume" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_resume),
@@ -204,7 +271,23 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (favTiles.isNotEmpty()) {
+                if (newEpsTiles.isNotEmpty() && "new_eps" !in hidden) {
+                    item {
+                        DiscoverShelf(
+                            title = stringResource(R.string.nuvio_discover_new_eps),
+                            tiles = newEpsTiles,
+                            resolvedCovers = resolvedCovers,
+                            timeFmt = timeFmt,
+                            onTileClick = { t ->
+                                val pr = t.programme ?: return@DiscoverShelf
+                                if (pr.isLiveAt(System.currentTimeMillis())) onPlayLive(t.channel)
+                                else onPlayArchive(t.channel, pr, 0L)
+                            },
+                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                        )
+                    }
+                }
+                if (favTiles.isNotEmpty() && "fav" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_fav),
@@ -216,7 +299,7 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (liveTiles.isNotEmpty()) {
+                if (liveTiles.isNotEmpty() && "live" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_live),
@@ -228,7 +311,23 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (archiveTiles.isNotEmpty()) {
+                if (eveningTiles.isNotEmpty() && "evening" !in hidden) {
+                    item {
+                        DiscoverShelf(
+                            title = stringResource(R.string.nuvio_discover_evening),
+                            tiles = eveningTiles,
+                            resolvedCovers = resolvedCovers,
+                            timeFmt = timeFmt,
+                            onTileClick = { t ->
+                                val pr = t.programme ?: return@DiscoverShelf
+                                if (pr.isLiveAt(System.currentTimeMillis())) onPlayLive(t.channel)
+                                else onOpenProgramme(t.channel, pr)
+                            },
+                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                        )
+                    }
+                }
+                if (archiveTiles.isNotEmpty() && "archive" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_archive),
@@ -240,7 +339,27 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (myListTiles.isNotEmpty()) {
+                if (followedTiles.isNotEmpty() && "followed" !in hidden) {
+                    item {
+                        DiscoverShelf(
+                            title = stringResource(R.string.nuvio_discover_followed),
+                            tiles = followedTiles,
+                            resolvedCovers = resolvedCovers,
+                            timeFmt = timeFmt,
+                            onTileClick = { t ->
+                                val pr = t.programme ?: return@DiscoverShelf
+                                val now = System.currentTimeMillis()
+                                when {
+                                    pr.isLiveAt(now) -> onPlayLive(t.channel)
+                                    pr.isPastAt(now) && t.channel.catchup -> onPlayArchive(t.channel, pr, 0L)
+                                    else -> onOpenProgramme(t.channel, pr)
+                                }
+                            },
+                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
+                        )
+                    }
+                }
+                if (myListTiles.isNotEmpty() && "mylist" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_mylist),

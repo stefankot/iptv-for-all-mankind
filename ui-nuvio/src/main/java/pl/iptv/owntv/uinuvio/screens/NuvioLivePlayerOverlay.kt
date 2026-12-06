@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,8 +70,10 @@ import pl.iptv.owntv.uinuvio.ds.NuvioTagKind
 import pl.iptv.owntv.uinuvio.ds.NuvioText
 import pl.iptv.owntv.uinuvio.ds.NuvioTextVariant
 import pl.iptv.owntv.uinuvio.ds.NuvioTone
+import pl.iptv.owntv.uinuvio.ds.NuvioTrailing
 import pl.iptv.owntv.uinuvio.ds.nuvioOk
 import pl.iptv.owntv.uinuvio.ds.nuvioPanelTrap
+import pl.iptv.owntv.uinuvio.engine.NuvioAiringKind
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioErrorKind
@@ -78,30 +82,37 @@ import pl.iptv.owntv.uinuvio.engine.NuvioPlayState
 import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
 import pl.iptv.owntv.uinuvio.engine.NuvioResumeEntry
+import pl.iptv.owntv.uinuvio.engine.NuvioScrubSteps
+import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
 import pl.iptv.owntv.uinuvio.engine.NuvioTile
-import pl.iptv.owntv.uinuvio.engine.NuvioTitleNormalizer
+import pl.iptv.owntv.uinuvio.engine.NuvioTileMark
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private const val FOUR_HOURS_SEC = 4 * 3600
 private const val LIVE_RESUME_MIN_MS = 180_000L
+private const val LONG_DIR_MS = 520L
+private const val SCRUB_IDLE_COMMIT_MS = 1200L
 
 @Composable
 fun NuvioLivePlayerOverlay(
     initialChannel: NuvioChannel,
     initialArchiveProgramme: NuvioProgramme?,
+    channelList: List<NuvioChannel> = emptyList(),
     repo: NuvioEngineRepository,
     stateStore: NuvioStateStore,
     bridge: NuvioPlaybackBridge,
     catchupDepth: NuvioCatchupDepth,
     archiveOffer: NuvioArchiveOffer,
+    onOpenProgrammeDetail: (NuvioChannel, NuvioProgramme) -> Unit = { _, _ -> },
     onPlayLive: (NuvioChannel) -> Unit,
     onPlayArchive: (NuvioChannel, NuvioProgramme, Long) -> Unit,
     onExitPlayer: () -> Unit,
 ) {
     val p = NuvioColor
+    val prefs by stateStore.prefs.collectAsStateWithLifecycle()
     val snap by bridge.snapshot.collectAsStateWithLifecycle()
     val favIds by bridge.favoriteChannelIds.collectAsStateWithLifecycle()
     val hiddenChannels by stateStore.hiddenChannelIds.collectAsStateWithLifecycle()
@@ -113,6 +124,7 @@ fun NuvioLivePlayerOverlay(
     var hudVisible by remember { mutableStateOf(true) }
     var hudLevel by remember { mutableIntStateOf(0) } // 0=HUD, 1=LiveRow, 2=Details
     var optionsOpen by remember { mutableStateOf(false) }
+    var miniGuideOpen by remember { mutableStateOf(false) }
     var remoteGuideOpen by remember { mutableStateOf(false) }
     var audioPickerOpen by remember { mutableStateOf(false) }
     var subtitlePickerOpen by remember { mutableStateOf(false) }
@@ -121,21 +133,61 @@ fun NuvioLivePlayerOverlay(
     var touchTick by remember { mutableIntStateOf(0) }
     var endCardNext by remember { mutableStateOf<NuvioProgramme?>(null) }
 
+    // Akcelerowane przewijanie na osi czasu (NuvioScrubSteps)
+    var scrubTargetMs by remember { mutableStateOf<Long?>(null) }
+    var scrubStreak by remember { mutableIntStateOf(0) }
+    var scrubLastTickMs by remember { mutableLongStateOf(0L) }
+
+    // Dlugie przytrzymanie kierunkow na ukrytym HUD
+    var heldDirKey by remember { mutableStateOf<Key?>(null) }
+    var heldDirDownAtMs by remember { mutableLongStateOf(0L) }
+    var heldDirFired by remember { mutableStateOf(false) }
+
+    // Skok numerem kanalu 0-9 w Live
+    var digitBuffer by remember { mutableStateOf("") }
+
     val seekFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    val miniChannels by produceState(channelList, channelList) {
+        value = if (channelList.isNotEmpty()) channelList
+        else repo.loadChannelsWindow(repo.activeSources().map { it.id }, limit = 150)
+    }
 
     val activeChannelId = snap.currentChannelId ?: channel.id
     LaunchedEffect(activeChannelId) {
         repo.getChannel(activeChannelId)?.let { channel = it }
         val now = System.currentTimeMillis()
         val startBound = if (snap.playState == NuvioPlayState.ARCHIVE && archiveProgramme != null) {
-            (archiveProgramme!!.startMs - 24L * 3_600_000L)
+            (archiveProgramme!!.startMs - 7L * 86_400_000L)
         } else now - 6L * 3_600_000L
         val endBound = now + 8L * 3_600_000L
         val progs = repo.loadGuideRow(channel, startBound, endBound, withDescription = true)
         rowProgrammes = progs
-        liveRowTiles = repo.loadSameCategoryArchiveTiles(channel, now, limit = 12)
+
+        val anchor = if (snap.playState == NuvioPlayState.ARCHIVE && archiveProgramme != null) {
+            archiveProgramme
+        } else {
+            progs.firstOrNull { it.isLiveAt(now) } ?: progs.firstOrNull()
+        }
+        val showTiles = if (anchor != null) {
+            repo.loadShowAirings(anchor, channel, now, pastDays = 7, futureDays = 0)
+                .filter { it.kind != NuvioAiringKind.SOON }
+                .take(12)
+                .map {
+                    NuvioTile(
+                        channel = it.channel,
+                        programme = it.programme,
+                        mark = if (it.kind == NuvioAiringKind.LIVE) NuvioTileMark.LIVE else NuvioTileMark.ARCHIVE,
+                        progress = if (it.kind == NuvioAiringKind.LIVE) it.programme.progressAt(now) else null,
+                        series = true,
+                        resolvedImageUrl = it.programme.imageUrl,
+                    )
+                }
+        } else emptyList()
+        liveRowTiles = if (showTiles.size >= 2) showTiles else repo.loadSameCategoryArchiveTiles(channel, now, limit = 12)
+
         if (!snap.isCatchupActive) {
             archiveProgramme = null
         }
@@ -154,8 +206,68 @@ fun NuvioLivePlayerOverlay(
         rowProgrammes.firstOrNull { it.startMs >= ref - 60_000L && it.startMs != shownProgramme?.startMs }
     }
 
-    val prevChannelObj by androidx.compose.runtime.produceState<NuvioChannel?>(null, snap.previousChannelId) {
+    val prevChannelObj by produceState<NuvioChannel?>(null, snap.previousChannelId) {
         value = snap.previousChannelId?.let { repo.getChannel(it) }
+    }
+
+    val isArchive = snap.playState == NuvioPlayState.ARCHIVE
+    val allowZap = !isArchive || prefs.liveNoAskInArchive
+
+    fun commitScrub() {
+        val target = scrubTargetMs ?: return
+        scrubTargetMs = null
+        scrubStreak = 0
+        if (isArchive) {
+            bridge.seekToMs(target)
+        } else {
+            val sec = ((-target) / 1000L).toInt().coerceAtLeast(0)
+            if (sec == 0) {
+                bridge.goToLive()
+            } else if (channel.catchup || snap.playState == NuvioPlayState.DELAY) {
+                bridge.playTimeshiftAt(channel.id, sec)
+            } else {
+                val curOffMs = -((snap.timeshiftOffsetSec ?: 0) * 1000L)
+                bridge.scrubLive(((target - curOffMs) / 1000L).toInt())
+            }
+        }
+    }
+
+    fun stepScrub(dir: Int) {
+        val now = System.currentTimeMillis()
+        val streak = if (now - scrubLastTickMs <= SCRUB_IDLE_COMMIT_MS) scrubStreak + 1 else 1
+        scrubStreak = streak
+        scrubLastTickMs = now
+        val step = NuvioScrubSteps.stepMs(streak) * dir
+        val minBound = if (isArchive) 0L else -(FOUR_HOURS_SEC * 1000L)
+        val maxBound = if (isArchive) {
+            (shownProgramme?.let { it.stopMs - it.startMs } ?: snap.durationMs).coerceAtLeast(60_000L)
+        } else 0L
+        val base = scrubTargetMs ?: if (isArchive) snap.positionMs.coerceAtLeast(0L) else -((snap.timeshiftOffsetSec ?: 0) * 1000L)
+        scrubTargetMs = NuvioScrubSteps.heldBackTo(base + step, minBound, maxBound)
+        hudVisible = true
+        touchTick++
+    }
+
+    fun jumpToDigitBuffer() {
+        val num = digitBuffer.toIntOrNull()
+        digitBuffer = ""
+        if (num == null || miniChannels.isEmpty()) return
+        val target = miniChannels.firstOrNull { it.number == num }
+            ?: miniChannels.getOrNull(num - 1)
+            ?: return
+        onPlayLive(target)
+    }
+
+    LaunchedEffect(scrubTargetMs, scrubLastTickMs) {
+        if (scrubTargetMs == null) return@LaunchedEffect
+        delay(SCRUB_IDLE_COMMIT_MS)
+        commitScrub()
+    }
+
+    LaunchedEffect(digitBuffer) {
+        if (digitBuffer.isEmpty()) return@LaunchedEffect
+        delay(1100L)
+        jumpToDigitBuffer()
     }
 
     // Oferta pomijania reklam (15 s po starcie kanalu na zywo).
@@ -190,12 +302,16 @@ fun NuvioLivePlayerOverlay(
         }
     }
 
-    // Zapis pozycji archiwum i postepu na zywo (po >= 3 minutach ogladania).
+    // Zapis pozycji archiwum, Live i WatchLog (co 15 s).
     LaunchedEffect(channel.id, snap.playState, snap.isPlaying) {
         if (!snap.isPlaying) return@LaunchedEffect
         if (snap.playState == NuvioPlayState.LIVE) {
             delay(LIVE_RESUME_MIN_MS)
             val pr = shownProgramme ?: return@LaunchedEffect
+            val epKey = NuvioShowIdentity.episodeKey(pr.title, pr.description, pr.episodeLabel)
+            val dur = (pr.stopMs - pr.startMs).coerceAtLeast(1L)
+            val watched = (System.currentTimeMillis() - pr.startMs).coerceIn(0L, dur)
+            stateStore.recordWatchProgress(pr.title, epKey, watched, dur)
             stateStore.saveResume(
                 NuvioResumeEntry(
                     channelId = channel.id,
@@ -212,14 +328,17 @@ fun NuvioLivePlayerOverlay(
             while (true) {
                 delay(15_000L)
                 val pr = shownProgramme ?: break
-                val absPos = pr.startMs + bridge.snapshot.value.positionMs.coerceAtLeast(0L)
+                val pos = bridge.snapshot.value.positionMs.coerceAtLeast(0L)
+                val dur = (pr.stopMs - pr.startMs).coerceAtLeast(1L)
+                val epKey = NuvioShowIdentity.episodeKey(pr.title, pr.description, pr.episodeLabel)
+                stateStore.recordWatchProgress(pr.title, epKey, pos, dur)
                 stateStore.saveResume(
                     NuvioResumeEntry(
                         channelId = channel.id,
                         title = pr.title,
                         startMs = pr.startMs,
                         stopMs = pr.stopMs,
-                        positionMs = absPos,
+                        positionMs = pr.startMs + pos,
                         updatedMs = System.currentTimeMillis(),
                         episodeLabel = pr.episodeLabel,
                         imageUrl = pr.imageUrl,
@@ -229,16 +348,28 @@ fun NuvioLivePlayerOverlay(
         }
     }
 
-    // Auto-ukrywanie HUD po 5 s bezczynnosci (poza trybem pauzy, bledu i panelami).
-    LaunchedEffect(hudVisible, hudLevel, touchTick, snap.isPaused, hasPlaybackError, optionsOpen, audioPickerOpen, subtitlePickerOpen) {
-        if (!hudVisible || hudLevel > 0 || snap.isPaused || hasPlaybackError || optionsOpen || audioPickerOpen || subtitlePickerOpen) {
+    // Auto-ukrywanie HUD po 5 s bezczynnosci (poza pauza, bledem, scrubem i panelami).
+    LaunchedEffect(
+        hudVisible,
+        hudLevel,
+        touchTick,
+        snap.isPaused,
+        hasPlaybackError,
+        scrubTargetMs,
+        optionsOpen,
+        miniGuideOpen,
+        audioPickerOpen,
+        subtitlePickerOpen,
+    ) {
+        if (!hudVisible || hudLevel > 0 || snap.isPaused || hasPlaybackError ||
+            scrubTargetMs != null || optionsOpen || miniGuideOpen || audioPickerOpen || subtitlePickerOpen
+        ) {
             return@LaunchedEffect
         }
         delay(5_000L)
         hudVisible = false
     }
 
-    // Fokus poczatkowy w odtwarzaczu: w trybie Archiwum od razu na pasku postepu.
     LaunchedEffect(hudVisible, snap.playState) {
         delay(60L)
         if (hudVisible) {
@@ -250,6 +381,12 @@ fun NuvioLivePlayerOverlay(
 
     BackHandler {
         when {
+            scrubTargetMs != null -> {
+                scrubTargetMs = null
+                scrubStreak = 0
+            }
+            digitBuffer.isNotEmpty() -> digitBuffer = ""
+            miniGuideOpen -> miniGuideOpen = false
             remoteGuideOpen -> remoteGuideOpen = false
             optionsOpen -> optionsOpen = false
             audioPickerOpen -> audioPickerOpen = false
@@ -273,7 +410,26 @@ fun NuvioLivePlayerOverlay(
         }
     }
 
-    val isArchive = snap.playState == NuvioPlayState.ARCHIVE
+    fun triggerLongDir(k: Key) {
+        when (k) {
+            Key.DirectionLeft -> {
+                if (isArchive) bridge.seekToMs(0L)
+                else if (channel.catchup && shownProgramme != null) onPlayArchive(channel, shownProgramme, 0L)
+            }
+            Key.DirectionRight -> {
+                if (!isArchive) bridge.goToLive()
+                else {
+                    hudVisible = true
+                    hudLevel = 1
+                }
+            }
+            Key.DirectionUp -> miniGuideOpen = true
+            Key.DirectionDown -> shownProgramme?.let { onOpenProgrammeDetail(channel, it) }
+            else -> Unit
+        }
+    }
+
+    val noOverlayOpen = !optionsOpen && !miniGuideOpen && !remoteGuideOpen && !audioPickerOpen && !subtitlePickerOpen
 
     Box(
         Modifier
@@ -282,16 +438,53 @@ fun NuvioLivePlayerOverlay(
             .onPreviewKeyEvent { ev ->
                 val native = ev.nativeKeyEvent
                 val code = native.keyCode
-                // W trybie Archiwum twarda blokada klawiszy zmiany kanalu (CH+/-, PAGE+/-, LAST_CHANNEL, 0-9).
-                if (isArchive && code in ARCHIVE_BLOCKED_KEYS) {
+                // W trybie Archiwum (gdy liveNoAskInArchive == false) blokada klawiszy zmiany kanalu.
+                if (isArchive && !prefs.liveNoAskInArchive && code in ARCHIVE_BLOCKED_KEYS) {
                     return@onPreviewKeyEvent true
                 }
-                // Okno AdSkip pod OK, gdy nakladka jest schowana.
+                // Cyfry 0-9 w Live / przy wlaczonym przelaczaniu
+                if (noOverlayOpen && allowZap && ev.type == KeyEventType.KeyUp && code in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9) {
+                    val d = (code - android.view.KeyEvent.KEYCODE_0).toString()
+                    if (digitBuffer.length < 4) digitBuffer += d
+                    return@onPreviewKeyEvent true
+                }
+                // Okno AdSkip pod OK, gdy nakladka jest schowana i nie przewijamy.
                 val offer = archiveOffer.currentOffer
-                if (!hudVisible && offer != null && ev.type == KeyEventType.KeyUp && (ev.key == Key.DirectionCenter || ev.key == Key.Enter)) {
+                if (!hudVisible && scrubTargetMs == null && offer != null && ev.type == KeyEventType.KeyUp &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter)
+                ) {
                     archiveOffer.clear()
                     onPlayArchive(offer.win.channel, offer.win.programme, 0L)
                     return@onPreviewKeyEvent true
+                }
+                // Klawisze multimedialne
+                if (noOverlayOpen && ev.type == KeyEventType.KeyUp) {
+                    when (ev.key) {
+                        Key.MediaPlayPause -> {
+                            bridge.togglePlayPause()
+                            touchTick++
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.MediaPlay -> {
+                            bridge.resumeIfPaused()
+                            touchTick++
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.MediaPause -> {
+                            if (!snap.isPaused) bridge.togglePlayPause()
+                            touchTick++
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.MediaRewind -> {
+                            stepScrub(-1)
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.MediaFastForward -> {
+                            stepScrub(1)
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> Unit
+                    }
                 }
                 if (code == android.view.KeyEvent.KEYCODE_INFO || code == android.view.KeyEvent.KEYCODE_GUIDE) {
                     if (ev.type == KeyEventType.KeyDown && native.repeatCount == 0) {
@@ -306,6 +499,73 @@ fun NuvioLivePlayerOverlay(
                         }
                     }
                     return@onPreviewKeyEvent true
+                }
+                // Natychmiastowy skok po OK w trakcie akcelerowanego przewijania lub skoku numerem
+                if (noOverlayOpen && ev.type == KeyEventType.KeyUp && (ev.key == Key.DirectionCenter || ev.key == Key.Enter)) {
+                    if (digitBuffer.isNotEmpty()) {
+                        jumpToDigitBuffer()
+                        return@onPreviewKeyEvent true
+                    }
+                    if (scrubTargetMs != null) {
+                        commitScrub()
+                        return@onPreviewKeyEvent true
+                    }
+                }
+                // Obsluga ◄/► gdy pasek przewijania jest aktywny (zapewnia przyspieszanie krok po kroku)
+                if (noOverlayOpen && (scrubTargetMs != null || !hudVisible) &&
+                    (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)
+                ) {
+                    if (ev.type == KeyEventType.KeyDown) {
+                        if (native.repeatCount == 0) {
+                            heldDirKey = ev.key
+                            heldDirDownAtMs = System.currentTimeMillis()
+                            heldDirFired = false
+                        } else if (!heldDirFired && !hudVisible && System.currentTimeMillis() - heldDirDownAtMs >= LONG_DIR_MS) {
+                            heldDirFired = true
+                            triggerLongDir(ev.key)
+                        }
+                        return@onPreviewKeyEvent true
+                    } else if (ev.type == KeyEventType.KeyUp) {
+                        val fired = heldDirFired || (!hudVisible && heldDirKey == ev.key && System.currentTimeMillis() - heldDirDownAtMs >= LONG_DIR_MS)
+                        heldDirKey = null
+                        heldDirFired = false
+                        if (fired) {
+                            triggerLongDir(ev.key)
+                        } else {
+                            stepScrub(if (ev.key == Key.DirectionLeft) -1 else 1)
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                }
+                // Obsluga dlugiego ▲/▼ na ukrytym HUD
+                if (noOverlayOpen && !hudVisible && (ev.key == Key.DirectionUp || ev.key == Key.DirectionDown)) {
+                    if (ev.type == KeyEventType.KeyDown) {
+                        if (native.repeatCount == 0) {
+                            heldDirKey = ev.key
+                            heldDirDownAtMs = System.currentTimeMillis()
+                            heldDirFired = false
+                        } else if (!heldDirFired && System.currentTimeMillis() - heldDirDownAtMs >= LONG_DIR_MS) {
+                            heldDirFired = true
+                            triggerLongDir(ev.key)
+                        }
+                        return@onPreviewKeyEvent true
+                    } else if (ev.type == KeyEventType.KeyUp) {
+                        val fired = heldDirFired || (heldDirKey == ev.key && System.currentTimeMillis() - heldDirDownAtMs >= LONG_DIR_MS)
+                        heldDirKey = null
+                        heldDirFired = false
+                        if (fired) {
+                            triggerLongDir(ev.key)
+                        } else if (ev.key == Key.DirectionUp) {
+                            if (allowZap) bridge.zap(-1)
+                        } else {
+                            if (allowZap) bridge.zap(1)
+                            else {
+                                hudVisible = true
+                                hudLevel = 1
+                            }
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                 }
                 if (ev.type == KeyEventType.KeyUp) {
                     touchTick++
@@ -328,49 +588,22 @@ fun NuvioLivePlayerOverlay(
                             return@onPreviewKeyEvent true
                         }
                         android.view.KeyEvent.KEYCODE_LAST_CHANNEL -> {
-                            bridge.switchToPreviousChannel()
+                            if (allowZap) bridge.switchToPreviousChannel()
                             return@onPreviewKeyEvent true
                         }
                         android.view.KeyEvent.KEYCODE_CHANNEL_UP -> {
-                            bridge.zap(-1)
+                            if (allowZap) bridge.zap(-1)
                             return@onPreviewKeyEvent true
                         }
                         android.view.KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                            bridge.zap(1)
+                            if (allowZap) bridge.zap(1)
                             return@onPreviewKeyEvent true
                         }
                     }
-                    if (!hudVisible) {
-                        when (ev.key) {
-                            Key.DirectionCenter, Key.Enter -> {
-                                hudVisible = true
-                                hudLevel = 0
-                                return@onPreviewKeyEvent true
-                            }
-                            Key.DirectionUp -> {
-                                if (!isArchive) bridge.zap(-1)
-                                return@onPreviewKeyEvent true
-                            }
-                            Key.DirectionDown -> {
-                                if (!isArchive) bridge.zap(1)
-                                else {
-                                    hudVisible = true
-                                    hudLevel = 1
-                                }
-                                return@onPreviewKeyEvent true
-                            }
-                            Key.DirectionLeft -> {
-                                hudVisible = true
-                                if (isArchive) bridge.seekBy(-15_000L) else bridge.scrubLive(-30)
-                                return@onPreviewKeyEvent true
-                            }
-                            Key.DirectionRight -> {
-                                hudVisible = true
-                                if (isArchive) bridge.seekBy(15_000L) else bridge.scrubLive(30)
-                                return@onPreviewKeyEvent true
-                            }
-                            else -> Unit
-                        }
+                    if (!hudVisible && (ev.key == Key.DirectionCenter || ev.key == Key.Enter)) {
+                        hudVisible = true
+                        hudLevel = 0
+                        return@onPreviewKeyEvent true
                     }
                 }
                 false
@@ -379,10 +612,27 @@ fun NuvioLivePlayerOverlay(
         // Warstwa wideo (ExoPlayer Live / mpv Archive)
         bridge.PlayerSurface(Modifier.fillMaxSize())
 
+        // Wskaznik wpisu numerycznego 0-9 w prawym gornym rogu
+        if (digitBuffer.isNotEmpty()) {
+            NuvioSurface(
+                kind = NuvioSurfaceKind.Panel,
+                shape = RoundedCornerShape(NuvioRadius.Radius16),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(NuvioSpacing.Space40),
+            ) {
+                NuvioText(
+                    text = stringResource(R.string.nuvio_player_channel_jump, digitBuffer),
+                    variant = NuvioTextVariant.TitleScreen,
+                    modifier = Modifier.padding(horizontal = NuvioSpacing.Space20, vertical = NuvioSpacing.Space12),
+                )
+            }
+        }
+
         // Oferta pomijania reklam (bez kradziezy fokusu)
         NuvioArchiveOfferCard(
             offer = archiveOffer.currentOffer,
-            visible = !hudVisible && !optionsOpen && !remoteGuideOpen,
+            visible = !hudVisible && scrubTargetMs == null && noOverlayOpen,
         )
 
         // Karta konca odcinka (odliczanie 10 s)
@@ -401,15 +651,15 @@ fun NuvioLivePlayerOverlay(
             }
         }
 
-        // Glowna nakladka odtwarzacza (gradienty i plaskie powierzchnie — zakaz rozmycia na zywo nad wideo)
-        if (hudVisible && !optionsOpen && !remoteGuideOpen && !audioPickerOpen && !subtitlePickerOpen) {
+        // Glowna nakladka odtwarzacza
+        if (hudVisible && noOverlayOpen) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(NuvioGradient.ScrimPlayer)
                     .padding(NuvioSpacing.Space40),
             ) {
-                // Gorny pasek stanu (Na zywo / Delay / Archiwum) + zegar
+                // Gorny pasek stanu (Na zywo / Delay / Archiwum) + parametry strumienia + zegar
                 Row(
                     Modifier.fillMaxWidth().align(Alignment.TopStart),
                     horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
@@ -435,6 +685,14 @@ fun NuvioLivePlayerOverlay(
                         }
                     }
                     NuvioText(channel.displayName, variant = NuvioTextVariant.TitleSection, lines = 1)
+                    val aCount = bridge.audioTracks().size
+                    val sCount = bridge.subtitleTracks().size
+                    if (aCount > 0 || sCount > 0) {
+                        NuvioTag(
+                            text = stringResource(R.string.nuvio_player_stream_info, "A:$aCount", "S:$sCount"),
+                            kind = NuvioTagKind.Chip,
+                        )
+                    }
                     Spacer(Modifier.weight(1f))
                     NuvioClock()
                 }
@@ -477,6 +735,40 @@ fun NuvioLivePlayerOverlay(
                         }
                     }
 
+                    // Karta podgladu akcelerowanego przewijania (krok, docelowy czas, tytul programu, podpowiedz OK/Wstecz)
+                    val activeScrub = scrubTargetMs
+                    if (activeScrub != null) {
+                        val wallAtScrub = if (isArchive) {
+                            (shownProgramme?.startMs ?: nowMs) + activeScrub
+                        } else {
+                            nowMs + activeScrub
+                        }
+                        val scrubProg = rowProgrammes.firstOrNull { wallAtScrub in it.startMs until it.stopMs } ?: shownProgramme
+                        val curStepSec = NuvioScrubSteps.stepMs(scrubStreak) / 1000L
+                        val deltaSec = if (isArchive) (activeScrub - snap.positionMs) / 1000L else activeScrub / 1000L
+                        NuvioSurface(kind = NuvioSurfaceKind.Panel, shape = RoundedCornerShape(NuvioRadius.Radius16)) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = NuvioSpacing.Space16, vertical = NuvioSpacing.Space12),
+                                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                NuvioTag(timeFmt.format(Date(wallAtScrub)), NuvioTagKind.Delay)
+                                NuvioText(
+                                    text = "${scrubProg?.title ?: channel.displayName} (${if (deltaSec >= 0) "+" else ""}${deltaSec}s · krok ${curStepSec}s)",
+                                    variant = NuvioTextVariant.Label,
+                                    lines = 1,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                NuvioText(
+                                    text = stringResource(R.string.nuvio_player_scrub_hint),
+                                    variant = NuvioTextVariant.CaptionRegular,
+                                    tone = NuvioTone.Secondary,
+                                    lines = 1,
+                                )
+                            }
+                        }
+                    }
+
                     shownProgramme?.let { pr ->
                         Row(
                             Modifier.fillMaxWidth(),
@@ -496,21 +788,31 @@ fun NuvioLivePlayerOverlay(
                         }
                     }
 
-                    // Pasek postepu: w Archiwum dlugosc z EPG, w Delay/Live 4-godzinny bufor do LIVE
-                    val seekColor = when (snap.playState) {
-                        NuvioPlayState.LIVE -> p.live
-                        NuvioPlayState.DELAY -> p.delay
-                        NuvioPlayState.ARCHIVE -> p.white
+                    val seekColor = when {
+                        scrubTargetMs != null -> p.delay
+                        snap.playState == NuvioPlayState.LIVE -> p.live
+                        snap.playState == NuvioPlayState.DELAY -> p.delay
+                        else -> p.white
                     }
-                    val seekFraction = when (snap.playState) {
-                        NuvioPlayState.LIVE -> shownProgramme?.progressAt(nowMs) ?: 1f
-                        NuvioPlayState.DELAY -> {
-                            val off = (snap.timeshiftOffsetSec ?: 0).coerceIn(0, FOUR_HOURS_SEC)
-                            1f - (off.toFloat() / FOUR_HOURS_SEC)
+                    val seekFraction = if (scrubTargetMs != null) {
+                        val t = scrubTargetMs!!
+                        if (isArchive) {
+                            val epgLen = (shownProgramme?.let { it.stopMs - it.startMs } ?: snap.durationMs).coerceAtLeast(1L)
+                            (t.toFloat() / epgLen).coerceIn(0f, 1f)
+                        } else {
+                            (1f + (t.toFloat() / (FOUR_HOURS_SEC * 1000f))).coerceIn(0f, 1f)
                         }
-                        NuvioPlayState.ARCHIVE -> {
-                            val epgLen = shownProgramme?.let { (it.stopMs - it.startMs).coerceAtLeast(1L) } ?: snap.durationMs.coerceAtLeast(1L)
-                            (snap.positionMs.toFloat() / epgLen).coerceIn(0f, 1f)
+                    } else {
+                        when (snap.playState) {
+                            NuvioPlayState.LIVE -> shownProgramme?.progressAt(nowMs) ?: 1f
+                            NuvioPlayState.DELAY -> {
+                                val off = (snap.timeshiftOffsetSec ?: 0).coerceIn(0, FOUR_HOURS_SEC)
+                                1f - (off.toFloat() / FOUR_HOURS_SEC)
+                            }
+                            NuvioPlayState.ARCHIVE -> {
+                                val epgLen = shownProgramme?.let { (it.stopMs - it.startMs).coerceAtLeast(1L) } ?: snap.durationMs.coerceAtLeast(1L)
+                                (snap.positionMs.toFloat() / epgLen).coerceIn(0f, 1f)
+                            }
                         }
                     }
 
@@ -523,11 +825,11 @@ fun NuvioLivePlayerOverlay(
                                 if (ev.type == KeyEventType.KeyDown) {
                                     when (ev.key) {
                                         Key.DirectionLeft -> {
-                                            if (isArchive) bridge.seekBy(-15_000L) else bridge.scrubLive(-30)
+                                            stepScrub(-1)
                                             return@onPreviewKeyEvent true
                                         }
                                         Key.DirectionRight -> {
-                                            if (isArchive) bridge.seekBy(15_000L) else bridge.scrubLive(30)
+                                            stepScrub(1)
                                             return@onPreviewKeyEvent true
                                         }
                                         else -> Unit
@@ -536,7 +838,7 @@ fun NuvioLivePlayerOverlay(
                                 false
                             }
                             .nuvioOk(onFocus = { seekFocused = it }) {
-                                bridge.togglePlayPause()
+                                if (scrubTargetMs != null) commitScrub() else bridge.togglePlayPause()
                             },
                     ) {
                         NuvioSeekBar(
@@ -583,8 +885,7 @@ fun NuvioLivePlayerOverlay(
                                 )
                             }
                         }
-                        // Ukrycie przelacznika kanalow w trybie Archiwum
-                        if (!isArchive && prevChannelObj != null) {
+                        if (allowZap && prevChannelObj != null) {
                             item {
                                 NuvioButton(
                                     label = stringResource(R.string.nuvio_player_prev_ch, prevChannelObj!!.displayName),
@@ -630,6 +931,14 @@ fun NuvioLivePlayerOverlay(
                                     },
                                 )
                             }
+                            item {
+                                NuvioButton(
+                                    label = stringResource(R.string.nuvio_prog_title),
+                                    icon = "discover",
+                                    kind = NuvioButtonKind.Chip,
+                                    onClick = { onOpenProgrammeDetail(channel, pr) },
+                                )
+                            }
                         }
                         item {
                             NuvioButton(
@@ -666,10 +975,10 @@ fun NuvioLivePlayerOverlay(
                         }
                     }
 
-                    // Poziom 1 (LiveRow): Nastepny program + inne odcinki lub archiwum tej samej kategorii
+                    // Poziom 1 (LiveRow): Nastepny program + inne odcinki tego samego programu (fallback: archiwum kategorii)
                     if (hudLevel >= 1) {
                         NuvioDivider()
-                        val rowTitle = if (shownProgramme?.episodeLabel != null) {
+                        val rowTitle = if (shownProgramme?.episodeLabel != null || liveRowTiles.any { it.series }) {
                             stringResource(R.string.nuvio_player_row_episodes)
                         } else {
                             stringResource(
@@ -693,7 +1002,7 @@ fun NuvioLivePlayerOverlay(
                                             if (nxt.stopMs <= System.currentTimeMillis() && channel.catchup) {
                                                 onPlayArchive(channel, nxt, 0L)
                                             } else {
-                                                hudLevel = 2
+                                                onOpenProgrammeDetail(channel, nxt)
                                             }
                                         },
                                     )
@@ -704,15 +1013,18 @@ fun NuvioLivePlayerOverlay(
                                 NuvioMediaCard(
                                     image = tile.resolvedImageUrl ?: pr?.imageUrl,
                                     title = pr?.title ?: tile.channel.displayName,
-                                    subtitle = tile.channel.displayName,
+                                    subtitle = if (pr != null) "${tile.channel.displayName} · ${timeFmt.format(Date(pr.startMs))}" else tile.channel.displayName,
                                     width = NuvioSize.NextW,
                                     height = NuvioSize.NextH,
-                                    status = NuvioCardStatus.Archive,
+                                    status = if (tile.mark == NuvioTileMark.LIVE) NuvioCardStatus.Live else NuvioCardStatus.Archive,
                                     logoUrl = tile.channel.logoUrl,
                                     channelFallbackLabel = tile.channel.displayName,
                                     onClick = {
-                                        if (pr != null) onPlayArchive(tile.channel, pr, 0L)
+                                        if (pr != null && tile.mark != NuvioTileMark.LIVE) onPlayArchive(tile.channel, pr, 0L)
                                         else onPlayLive(tile.channel)
+                                    },
+                                    onLongClick = {
+                                        if (pr != null) onOpenProgrammeDetail(tile.channel, pr)
                                     },
                                 )
                             }
@@ -743,6 +1055,17 @@ fun NuvioLivePlayerOverlay(
         }
 
         // Panele nad odtwarzaczem
+        if (miniGuideOpen) {
+            NuvioMiniGuidePanel(
+                channels = miniChannels,
+                currentChannelId = channel.id,
+                onSelect = { target ->
+                    miniGuideOpen = false
+                    onPlayLive(target)
+                },
+                onDismiss = { miniGuideOpen = false },
+            )
+        }
         if (optionsOpen) {
             NuvioChannelOptionsPanel(
                 channel = channel,
@@ -759,7 +1082,7 @@ fun NuvioLivePlayerOverlay(
         }
         if (audioPickerOpen) {
             NuvioTrackPickerPanel(
-                title = stringResource(R.string.nuvio_remote_colors),
+                title = stringResource(R.string.nuvio_player_audio),
                 tracks = bridge.audioTracks(),
                 allowDisable = false,
                 onSelect = { bridge.selectAudioTrack(it) },
@@ -778,6 +1101,55 @@ fun NuvioLivePlayerOverlay(
         }
         if (remoteGuideOpen) {
             NuvioRemoteGuideOverlay(onDismiss = { remoteGuideOpen = false })
+        }
+    }
+}
+
+@Composable
+private fun NuvioMiniGuidePanel(
+    channels: List<NuvioChannel>,
+    currentChannelId: Long,
+    onSelect: (NuvioChannel) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = NuvioColor
+    BackHandler(onBack = onDismiss)
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(50L)
+        runCatching { firstFocus.requestFocus() }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(p.scrim)
+            .nuvioPanelTrap(),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        NuvioPanelOverlay(
+            title = stringResource(R.string.nuvio_player_miniguide),
+            modifier = Modifier.fillMaxHeight(),
+            width = NuvioSize.PanelW,
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+            ) {
+                itemsIndexed(channels, key = { idx, ch -> "${ch.id}_$idx" }) { idx, ch ->
+                    val isCur = ch.id == currentChannelId
+                    val hasCur = channels.any { it.id == currentChannelId }
+                    NuvioListRow(
+                        label = ch.displayName,
+                        value = ch.number?.toString(),
+                        supporting = ch.categoryName,
+                        selected = isCur,
+                        trailing = if (isCur) NuvioTrailing.Check else NuvioTrailing.None,
+                        focusRequester = if (isCur || (!hasCur && idx == 0)) firstFocus else null,
+                        onClick = { onSelect(ch) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(NuvioSpacing.Space4))
         }
     }
 }
@@ -802,6 +1174,7 @@ private fun NuvioRemoteGuideOverlay(onDismiss: () -> Unit) {
                 R.string.nuvio_remote_long_ok,
                 R.string.nuvio_remote_up_down,
                 R.string.nuvio_remote_left_right,
+                R.string.nuvio_remote_long_dirs,
                 R.string.nuvio_remote_info,
                 R.string.nuvio_remote_colors,
                 R.string.nuvio_remote_back,

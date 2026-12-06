@@ -102,6 +102,13 @@ data class NuvioUiPrefsState(
     val highContrast: Boolean = false,
     val hideSportsScores: Boolean = false,
     val guestMode: Boolean = false,
+    val cleanChannelNames: Boolean = true,
+    val preferredCountry: String = "PL",
+    val onlyPreferredCountry: Boolean = false,
+    val autoFollowShows: Boolean = true,
+    val remindersEnabled: Boolean = true,
+    val liveNoAskInArchive: Boolean = false,
+    val hiddenDiscoverRows: Set<String> = emptySet(),
 )
 
 @Immutable
@@ -144,6 +151,45 @@ data class NuvioRecentEntry(
     val stopMs: Long?,
     val watchedAtMs: Long,
     val isArchive: Boolean,
+)
+
+@Immutable
+data class NuvioFollowedShow(
+    val showKey: String,
+    val title: String,
+    val addedAtMs: Long,
+    val autoAdded: Boolean = false,
+)
+
+enum class NuvioWatchStatus { UNWATCHED, IN_PROGRESS, WATCHED }
+
+@Immutable
+data class NuvioWatchRecord(
+    val key: String,
+    val showKey: String,
+    val episodeKey: String,
+    val watchedMs: Long,
+    val durationMs: Long,
+    val status: NuvioWatchStatus,
+    val updatedAtMs: Long,
+)
+
+@Immutable
+data class NuvioReminder(
+    val key: String,
+    val channelId: Long,
+    val channelName: String,
+    val title: String,
+    val startMs: Long,
+    val stopMs: Long,
+)
+
+@Immutable
+data class NuvioReturnFocus(
+    val channelId: Long,
+    val programmeStartMs: Long,
+    val fromRail: Boolean = false,
+    val screenTag: String = "GUIDE",
 )
 
 /** Ekstrakcja znacznikow dostepnosci S/AD/SL oraz oczyszczanie HTML/spoilerow sportowych. */

@@ -81,23 +81,53 @@ fun NuvioSearchScreen(
     val p = NuvioColor
     BackHandler(onBack = onBack)
 
-    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+    var query by remember(initialQuery) {
+        mutableStateOf(initialQuery.ifBlank { stateStore.lastSearchQuery.value })
+    }
+    var selectedCatIdx by remember { mutableStateOf<Int?>(null) }
+    var categoryHits by remember { mutableStateOf<List<Pair<NuvioChannel, NuvioProgramme>>>(emptyList()) }
     var digitsMode by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var channelHits by remember { mutableStateOf<List<NuvioChannel>>(emptyList()) }
     var progHits by remember { mutableStateOf<List<Pair<NuvioChannel, NuvioProgramme>>>(emptyList()) }
     val history by stateStore.searchHistory.collectAsStateWithLifecycle()
+    val followedShows by stateStore.followedShows.collectAsStateWithLifecycle()
     val firstKeyFocus = remember { FocusRequester() }
     val timeFmt = remember { SimpleDateFormat("EEE HH:mm", Locale("pl")) }
 
     LaunchedEffect(Unit) {
         stateStore.ensureLoaded()
+        if (query.isBlank() && stateStore.lastSearchQuery.value.isNotBlank()) {
+            query = stateStore.lastSearchQuery.value
+        }
         delay(60L)
         runCatching { firstKeyFocus.requestFocus() }
     }
 
+    LaunchedEffect(selectedCatIdx, followedShows) {
+        val idx = selectedCatIdx ?: return@LaunchedEffect
+        val sources = repo.activeSources().map { it.id }
+        val nowMs = System.currentTimeMillis()
+        categoryHits = if (idx == 6) {
+            followedShows.take(10).flatMap { show ->
+                repo.searchProgrammesFts(show.title, nowMs - 3L * 86_400_000L, nowMs + 2L * 86_400_000L, 4)
+            }.distinctBy { (ch, pr) -> ch.id to pr.startMs }.take(24)
+        } else {
+            val kw = when (idx) {
+                0 -> "film"
+                1 -> "serial"
+                2 -> "sport"
+                3 -> "dokument"
+                4 -> "wiadomosci"
+                else -> "dzieci"
+            }
+            repo.loadEpgGenreSample(sources, kw, nowMs, limit = 24)
+        }
+    }
+
     LaunchedEffect(query) {
         val q = query.trim()
+        stateStore.setLastSearchQuery(q)
         if (q.length < 2) {
             channelHits = emptyList()
             progHits = emptyList()
@@ -297,6 +327,65 @@ fun NuvioSearchScreen(
                         } else if (query.trim().length >= 2 && channelHits.isEmpty()) {
                             item {
                                 NuvioRowStatus(message = stringResource(R.string.nuvio_rail_empty))
+                            }
+                        } else if (query.trim().length < 2) {
+                            item {
+                                NuvioText(
+                                    text = stringResource(R.string.nuvio_search_cat_title),
+                                    variant = NuvioTextVariant.TitleShelf,
+                                )
+                            }
+                            item {
+                                val catLabels = listOf(
+                                    R.string.nuvio_search_cat_film,
+                                    R.string.nuvio_search_cat_series,
+                                    R.string.nuvio_search_cat_sport,
+                                    R.string.nuvio_search_cat_doc,
+                                    R.string.nuvio_search_cat_news,
+                                    R.string.nuvio_search_cat_kids,
+                                    R.string.nuvio_search_cat_followed,
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8)) {
+                                    itemsIndexed(catLabels) { idx, resId ->
+                                        NuvioButton(
+                                            label = stringResource(resId),
+                                            kind = NuvioButtonKind.Chip,
+                                            selected = selectedCatIdx == idx,
+                                            onClick = {
+                                                selectedCatIdx = if (selectedCatIdx == idx) null else idx
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            if (selectedCatIdx != null && categoryHits.isNotEmpty()) {
+                                val nowMs = System.currentTimeMillis()
+                                itemsIndexed(categoryHits, key = { idx, it -> "cat_${it.first.id}_${it.second.startMs}_$idx" }) { _, (ch, pr) ->
+                                    val live = pr.isLiveAt(nowMs)
+                                    val arch = pr.isPastAt(nowMs) && ch.catchup
+                                    val statusStr = when {
+                                        live -> stringResource(R.string.nuvio_status_live)
+                                        arch -> stringResource(R.string.nuvio_status_archive)
+                                        else -> stringResource(R.string.nuvio_status_soon)
+                                    }
+                                    NuvioListRow(
+                                        label = pr.title,
+                                        supporting = "${ch.displayName} · ${timeFmt.format(Date(pr.startMs))}",
+                                        value = statusStr,
+                                        onClick = {
+                                            when {
+                                                live -> onPlayLive(ch)
+                                                arch -> onPlayArchive(ch, pr)
+                                                else -> onOpenProgramme(ch, pr)
+                                            }
+                                        },
+                                        onLongClick = { onOpenProgramme(ch, pr) },
+                                    )
+                                }
+                            } else if (selectedCatIdx != null) {
+                                item {
+                                    NuvioRowStatus(message = stringResource(R.string.nuvio_rail_empty))
+                                }
                             }
                         }
                     }
