@@ -407,7 +407,7 @@ fun NuvioProgrammePanel(
         runCatching { firstFocus.requestFocus() }
     }
 
-    var inMyList by remember(programme.title) { mutableStateOf(inMyListInitial) }
+    var inFavorites by remember(programme.title) { mutableStateOf(stateStore.isFollowingShow(programme.title)) }
     val nowMs = System.currentTimeMillis()
     val timeFmt = remember { SimpleDateFormat("EEE HH:mm", Locale("pl")) }
     val hoursLeft = remember(channel.id, programme.startMs) { catchupDepth.hoursLeft(channel, programme, nowMs) }
@@ -467,25 +467,13 @@ fun NuvioProgrammePanel(
                     )
                 }
                 NuvioButton(
-                    label = stringResource(if (inMyList) R.string.nuvio_prog_mylist_remove else R.string.nuvio_prog_mylist_add),
-                    icon = if (inMyList) "check" else "plus",
+                    label = stringResource(if (inFavorites) R.string.nuvio_detail_fav_added else R.string.nuvio_detail_fav_add),
+                    icon = if (inFavorites) "check" else "heart",
                     kind = NuvioButtonKind.Chip,
-                    selected = inMyList,
+                    selected = inFavorites,
                     focusRequester = if (!liveNow && !pastArch) firstFocus else null,
                     onClick = {
-                        inMyList = stateStore.toggleMyList(
-                            NuvioMyListEntry(
-                                key = "${channel.id}|${programme.startMs}|${programme.title}",
-                                title = programme.title,
-                                channelId = channel.id,
-                                channelName = channel.displayName,
-                                epgChannelId = channel.epgChannelId,
-                                startMs = programme.startMs,
-                                stopMs = programme.stopMs,
-                                addedAtMs = System.currentTimeMillis(),
-                                episodeLabel = programme.episodeLabel,
-                            ),
-                        )
+                        inFavorites = stateStore.toggleFollowShow(programme.title)
                     },
                 )
             }

@@ -82,14 +82,39 @@ class NuvioStateStore(
         synchronized(lock) {
             if (loaded) return
             _resumes.value = readResumes()
-            _myList.value = readMyList()
+            val loadedMyList = readMyList()
+            _myList.value = loadedMyList
             _recents.value = readRecents()
             _disabledCategoryIds.value = readLongSet("disabled_categories.json")
             _hiddenChannelIds.value = readLongSet("hidden_channels.json")
             _unavailableUntil.value = readUnavailable()
             _manualEpg.value = readManualEpg()
             _searchHistory.value = readStringList("search_history.json")
-            _followedShows.value = readFollowedShows()
+            val loadedFollowed = readFollowedShows()
+            val mergedFollowed = loadedFollowed.toMutableList()
+            val seenShowKeys = loadedFollowed.mapTo(HashSet()) { it.showKey }
+            var migrated = false
+            for (item in loadedMyList) {
+                val showKey = NuvioShowIdentity.normalizeTitle(item.title)
+                if (showKey.isNotEmpty() && seenShowKeys.add(showKey)) {
+                    mergedFollowed.add(
+                        NuvioFollowedShow(
+                            showKey = showKey,
+                            title = NuvioShowIdentity.showDisplayTitle(item.title),
+                            addedAtMs = item.addedAtMs,
+                            autoAdded = false,
+                        ),
+                    )
+                    migrated = true
+                }
+            }
+            if (migrated) {
+                val capped = mergedFollowed.take(MAX_FOLLOWED_SHOWS)
+                _followedShows.value = capped
+                writeFollowedShows(capped)
+            } else {
+                _followedShows.value = loadedFollowed
+            }
             _dismissedAutoFollow.value = readStringList("dismissed_follow.json").toSet()
             _watchRecords.value = readWatchRecords()
             _reminders.value = readReminders()

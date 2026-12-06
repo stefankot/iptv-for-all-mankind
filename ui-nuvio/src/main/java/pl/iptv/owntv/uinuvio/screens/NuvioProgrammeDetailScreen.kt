@@ -95,14 +95,10 @@ fun NuvioProgrammeDetailScreen(
     val epKey = remember(programme.title, programme.description, programme.episodeLabel) {
         NuvioShowIdentity.episodeKey(programme.title, programme.description, programme.episodeLabel).ifEmpty { showKey }
     }
-    val myListKey = remember(channel.id, programme.startMs, programme.title) {
-        "${channel.id}|${programme.startMs}|${programme.title}"
-    }
 
     val followedShows by stateStore.followedShows.collectAsStateWithLifecycle()
     val reminders by stateStore.reminders.collectAsStateWithLifecycle()
     val watchRecords by stateStore.watchRecords.collectAsStateWithLifecycle()
-    val myList by stateStore.myList.collectAsStateWithLifecycle()
 
     var airings by remember(channel.id, programme.startMs) { mutableStateOf<List<NuvioDetailedAiring>>(emptyList()) }
     var loadingAirings by remember(channel.id, programme.startMs) { mutableStateOf(true) }
@@ -160,7 +156,6 @@ fun NuvioProgrammeDetailScreen(
     val isFollowing = remember(followedShows, showKey) {
         showKey.isNotEmpty() && followedShows.any { it.showKey == showKey }
     }
-    val isInMyList = remember(myList, myListKey) { myList.any { it.key == myListKey } }
 
     val remindTarget = remember(programme, upcoming, nowMs, channel) {
         if (programme.isFutureAt(nowMs)) channel to programme
@@ -368,7 +363,7 @@ fun NuvioProgrammeDetailScreen(
                     val firstNeedsFocus = !isLiveNow && !isPastCatchup && playableEpisode == null
                     item {
                         NuvioButton(
-                            label = stringResource(if (isFollowing) R.string.nuvio_detail_following else R.string.nuvio_detail_follow),
+                            label = stringResource(if (isFollowing) R.string.nuvio_detail_fav_added else R.string.nuvio_detail_fav_add),
                             icon = if (isFollowing) "check" else "heart",
                             kind = NuvioButtonKind.Standard,
                             selected = isFollowing,
@@ -387,30 +382,6 @@ fun NuvioProgrammeDetailScreen(
                                 onClick = { stateStore.toggleReminder(remindTarget.first, remindTarget.second) },
                             )
                         }
-                    }
-
-                    item {
-                        NuvioButton(
-                            label = stringResource(if (isInMyList) R.string.nuvio_prog_mylist_remove else R.string.nuvio_prog_mylist_add),
-                            icon = if (isInMyList) "check" else "playlist-add",
-                            kind = NuvioButtonKind.Standard,
-                            selected = isInMyList,
-                            onClick = {
-                                stateStore.toggleMyList(
-                                    NuvioMyListEntry(
-                                        key = myListKey,
-                                        title = programme.title,
-                                        channelId = channel.id,
-                                        channelName = channel.displayName,
-                                        epgChannelId = channel.epgChannelId,
-                                        startMs = programme.startMs,
-                                        stopMs = programme.stopMs,
-                                        addedAtMs = System.currentTimeMillis(),
-                                        episodeLabel = programme.episodeLabel,
-                                    ),
-                                )
-                            },
-                        )
                     }
 
                     val watchedNow = currentWatchStatus == NuvioWatchStatus.WATCHED

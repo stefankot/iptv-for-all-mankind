@@ -62,6 +62,7 @@ fun NuvioButton(
     selected: Boolean = false,
     enabled: Boolean = true,
     dotColor: Color? = null,
+    badgeCount: Int = 0,
     description: String? = label,
     focusRequester: FocusRequester? = null,
     onFocus: (Boolean) -> Unit = {},
@@ -143,6 +144,26 @@ fun NuvioButton(
         }
         if (label != null && (!square || kind == NuvioButtonKind.Key)) {
             Text(label, style = textStyle, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (badgeCount > 0) {
+            val badgeBg = if (focused) p.onFocus else p.live
+            val badgeFg = if (focused) p.focus else p.white
+            Box(
+                modifier = Modifier
+                    .height(18.dp)
+                    .widthIn(min = 18.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg)
+                    .padding(horizontal = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                    style = NuvioType.Caption,
+                    color = badgeFg,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

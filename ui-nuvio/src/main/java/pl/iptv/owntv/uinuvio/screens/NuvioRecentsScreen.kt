@@ -63,7 +63,6 @@ fun NuvioRecentsScreen(
     var loading by remember { mutableStateOf(true) }
     var recentTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var resumeTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
-    var myListTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     val firstFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -101,24 +100,6 @@ fun NuvioRecentsScreen(
             if (!watchable) return@mapNotNull null
             NuvioTile(ch, pr, NuvioTileMark.RESUME, progress = res.fraction)
         }
-        myListTiles = stateStore.myList.value.take(20).mapNotNull { item ->
-            val ch = repo.getChannel(item.channelId) ?: return@mapNotNull null
-            val pr = NuvioProgramme(
-                id = 0L,
-                sourceId = ch.sourceId,
-                epgChannelId = ch.epgChannelId ?: "",
-                startMs = item.startMs,
-                stopMs = item.stopMs,
-                title = item.title,
-                episodeLabel = item.episodeLabel,
-            )
-            val mark = when {
-                pr.isLiveAt(nowMs) -> NuvioTileMark.LIVE
-                pr.isPastAt(nowMs) && ch.catchup -> NuvioTileMark.ARCHIVE
-                else -> NuvioTileMark.SOON
-            }
-            NuvioTile(ch, pr, mark)
-        }
         loading = false
         delay(50L)
         runCatching { firstFocus.requestFocus() }
@@ -154,7 +135,7 @@ fun NuvioRecentsScreen(
 
         if (loading) {
             NuvioRowStatus(message = stringResource(R.string.nuvio_rail_loading), loading = true)
-        } else if (recentTiles.isEmpty() && resumeTiles.isEmpty() && myListTiles.isEmpty()) {
+        } else if (recentTiles.isEmpty() && resumeTiles.isEmpty()) {
             NuvioRowStatus(message = stringResource(R.string.nuvio_recents_empty))
         } else {
             LazyColumn(
@@ -189,24 +170,6 @@ fun NuvioRecentsScreen(
                                     onPlayArchive(t.channel, pr, 0L)
                                 } else {
                                     onPlayLive(t.channel)
-                                }
-                            },
-                            onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },
-                        )
-                    }
-                }
-                if (myListTiles.isNotEmpty()) {
-                    item {
-                        RecentsShelf(
-                            title = stringResource(R.string.nuvio_recents_mylist),
-                            tiles = myListTiles,
-                            onTileClick = { t ->
-                                val pr = t.programme ?: return@RecentsShelf
-                                val now = System.currentTimeMillis()
-                                when {
-                                    pr.isLiveAt(now) -> onPlayLive(t.channel)
-                                    pr.isPastAt(now) && t.channel.catchup -> onPlayArchive(t.channel, pr, 0L)
-                                    else -> onOpenProgramme(t.channel, pr)
                                 }
                             },
                             onTileLongClick = { t -> t.programme?.let { onOpenProgramme(t.channel, it) } },

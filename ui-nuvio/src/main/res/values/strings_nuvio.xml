@@ -210,7 +210,7 @@
     <string name="nuvio_search_cat_doc">Dokument</string>
     <string name="nuvio_search_cat_news">Fakty</string>
     <string name="nuvio_search_cat_kids">Dla dzieci</string>
-    <string name="nuvio_search_cat_followed">Obserwowane</string>
+    <string name="nuvio_search_cat_followed">Ulubione</string>
 
     <string name="nuvio_options_epg_none">Bez przewodnika</string>
     <string name="nuvio_options_epg_now">Teraz: %1$s</string>
@@ -221,4 +221,11 @@
     <string name="nuvio_settings_meta_status">Metadane: TVDB (%1$s) · TMDB (%2$s)</string>
     <string name="nuvio_settings_discover_rows">Widoczność półek w Odkrywaj</string>
     <string name="nuvio_settings_country_row">Kraj i język przewodnika (%1$s)</string>
+    <string name="nuvio_rail_continue_empty">Historia oglądanych programów pojawi się tutaj</string>
+    <string name="nuvio_rail_fav_empty">Dodaj programy do Ulubionych, aby śledzić nowe odcinki i emisje na żywo</string>
+    <string name="nuvio_rail_fav_title">Ulubione · Nowe i na żywo</string>
+    <string name="nuvio_detail_fav_add">Dodaj do ulubionych</string>
+    <string name="nuvio_detail_fav_added">W ulubionych</string>
+    <string name="nuvio_discover_fav_shows">Ulubione programy</string>
+    <string name="nuvio_resume_at">Wznów · %1$s</string>
 </resources>

@@ -265,9 +265,8 @@ fun NuvioSettingsScreen(
                     "live" to R.string.nuvio_discover_live,
                     "evening" to R.string.nuvio_discover_evening,
                     "archive" to R.string.nuvio_discover_archive,
-                    "followed" to R.string.nuvio_discover_followed,
+                    "followed" to R.string.nuvio_discover_fav_shows,
                     "fav" to R.string.nuvio_discover_fav,
-                    "mylist" to R.string.nuvio_discover_mylist,
                 )
                 for ((rowKey, titleRes) in shelfItems) {
                     item(key = "disc_row_$rowKey") {

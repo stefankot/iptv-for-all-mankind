@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,6 +82,7 @@ import pl.iptv.owntv.uinuvio.engine.NuvioMyListEntry
 import pl.iptv.owntv.uinuvio.engine.NuvioPlayState
 import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
+import pl.iptv.owntv.uinuvio.engine.NuvioRecentEntry
 import pl.iptv.owntv.uinuvio.engine.NuvioResumeEntry
 import pl.iptv.owntv.uinuvio.engine.NuvioScrubSteps
 import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
@@ -92,7 +94,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val FOUR_HOURS_SEC = 4 * 3600
-private const val LIVE_RESUME_MIN_MS = 180_000L
+private const val LIVE_RESUME_MIN_MS = 30_000L
 private const val LONG_DIR_MS = 520L
 private const val SCRUB_IDLE_COMMIT_MS = 1200L
 
@@ -299,6 +301,59 @@ fun NuvioLivePlayerOverlay(
         if (snap.isPlaying) {
             delay(3_000L)
             stateStore.markChannelAvailable(channel.id)
+        }
+    }
+
+    // Zapis programu w historii ogladania od razu po rozpoznaniu emisji na zywo
+    LaunchedEffect(channel.id, shownProgramme?.startMs, snap.isPlaying) {
+        val pr = shownProgramme ?: return@LaunchedEffect
+        if (snap.isPlaying && snap.playState == NuvioPlayState.LIVE) {
+            stateStore.recordRecent(
+                NuvioRecentEntry(
+                    channelId = channel.id,
+                    programmeTitle = pr.title,
+                    startMs = pr.startMs,
+                    stopMs = pr.stopMs,
+                    watchedAtMs = System.currentTimeMillis(),
+                    isArchive = false,
+                ),
+            )
+        }
+    }
+
+    // Zapis pozycji przy wyjsciu lub zmianie programu/kanalu (gwarantuje wznowienie od timestampu)
+    DisposableEffect(channel.id, shownProgramme?.startMs, snap.playState) {
+        val enterAtMs = System.currentTimeMillis()
+        onDispose {
+            val pr = shownProgramme ?: return@onDispose
+            val curSnap = bridge.snapshot.value
+            if (curSnap.playState == NuvioPlayState.ARCHIVE && curSnap.positionMs >= 10_000L) {
+                stateStore.saveResume(
+                    NuvioResumeEntry(
+                        channelId = channel.id,
+                        title = pr.title,
+                        startMs = pr.startMs,
+                        stopMs = pr.stopMs,
+                        positionMs = pr.startMs + curSnap.positionMs,
+                        updatedMs = System.currentTimeMillis(),
+                        episodeLabel = pr.episodeLabel,
+                        imageUrl = pr.imageUrl,
+                    ),
+                )
+            } else if (curSnap.playState == NuvioPlayState.LIVE && System.currentTimeMillis() - enterAtMs >= 15_000L) {
+                stateStore.saveResume(
+                    NuvioResumeEntry(
+                        channelId = channel.id,
+                        title = pr.title,
+                        startMs = pr.startMs,
+                        stopMs = pr.stopMs,
+                        positionMs = System.currentTimeMillis(),
+                        updatedMs = System.currentTimeMillis(),
+                        episodeLabel = pr.episodeLabel,
+                        imageUrl = pr.imageUrl,
+                    ),
+                )
+            }
         }
     }
 
@@ -906,31 +961,6 @@ fun NuvioLivePlayerOverlay(
                             )
                         }
                         shownProgramme?.let { pr ->
-                            item {
-                                val myKey = "${channel.id}|${pr.startMs}|${pr.title}"
-                                var inList by remember(myKey) { mutableStateOf(stateStore.isInMyList(myKey)) }
-                                NuvioButton(
-                                    label = stringResource(if (inList) R.string.nuvio_player_mylist_added else R.string.nuvio_player_mylist_add),
-                                    icon = if (inList) "check" else "plus",
-                                    kind = NuvioButtonKind.Chip,
-                                    selected = inList,
-                                    onClick = {
-                                        inList = stateStore.toggleMyList(
-                                            NuvioMyListEntry(
-                                                key = myKey,
-                                                title = pr.title,
-                                                channelId = channel.id,
-                                                channelName = channel.displayName,
-                                                epgChannelId = channel.epgChannelId,
-                                                startMs = pr.startMs,
-                                                stopMs = pr.stopMs,
-                                                addedAtMs = System.currentTimeMillis(),
-                                                episodeLabel = pr.episodeLabel,
-                                            ),
-                                        )
-                                    },
-                                )
-                            }
                             item {
                                 NuvioButton(
                                     label = stringResource(R.string.nuvio_prog_title),
