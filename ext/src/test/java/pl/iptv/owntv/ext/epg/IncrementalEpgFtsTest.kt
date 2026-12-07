@@ -30,12 +30,14 @@ class IncrementalEpgFtsTest {
     }
 
     @Test
-    fun retainsFullDescriptionOnlyForPrioritySources() {
+    fun retainsDescriptionsAcrossAllSourcesAndCapsLength() {
         val mem = pl.iptv.owntv.ext.memory.PhysicalMemoryRegulator(null)
         val indexer = IncrementalEpgFtsIndexer { null }
         val cache = BoundedGuideCache(mem, { null }, indexer)
         assertEquals("Opis główny", cache.filterDescription(-1L, "Opis główny"))
-        assertNull(cache.filterDescription(3L, "Opis zapasowy"))
+        assertEquals("Opis zapasowy", cache.filterDescription(3L, "Opis zapasowy"))
+        assertNull(cache.filterDescription(3L, "   "))
+        assertEquals(2_000, cache.filterDescription(2L, "x".repeat(2_500))?.length)
         assertFalse(cache.acceptProgrammeTitle("Brak danych"))
         assertTrue(cache.acceptProgrammeTitle("Wiadomości"))
     }

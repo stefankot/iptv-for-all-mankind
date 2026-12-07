@@ -193,7 +193,7 @@ fun NuvioDiscoverScreen(
         coverResolver.resolveAndPrefetchTiles(allVisible, viewportCount = 12) { updated ->
             val next = LinkedHashMap<String, String>(updated.size)
             updated.forEach { t -> t.resolvedImageUrl?.takeIf { it.isNotBlank() }?.let { next[t.key] = it } }
-            if (next.isNotEmpty()) resolvedCovers = resolvedCovers + next
+            if (next.isNotEmpty()) resolvedCovers.putAll(next)
         }
     }
 
