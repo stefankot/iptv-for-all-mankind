@@ -97,6 +97,7 @@ interface NuvioPlaybackBridge {
     fun switchToClassicUi()
     suspend fun importFreeChannels(presetId: String): Boolean = false
     suspend fun importEpgOvhFeed(feedId: String): Boolean = false
+    suspend fun captureLastFrame480x270(): android.graphics.Bitmap? = null
 
     @Composable
     fun PlayerSurface(modifier: Modifier)

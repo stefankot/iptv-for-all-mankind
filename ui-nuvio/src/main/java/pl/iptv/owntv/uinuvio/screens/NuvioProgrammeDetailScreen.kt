@@ -1,6 +1,8 @@
 package pl.iptv.owntv.uinuvio.screens
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +33,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -40,6 +43,7 @@ import pl.iptv.owntv.uinuvio.R
 import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupDepth
 import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
 import pl.iptv.owntv.uinuvio.catchup.NuvioEpisodeMeta
+import pl.iptv.owntv.uinuvio.catchup.NuvioPerson
 import pl.iptv.owntv.uinuvio.catchup.NuvioProgrammeMeta
 import pl.iptv.owntv.uinuvio.catchup.NuvioProgrammeMetaResolver
 import pl.iptv.owntv.uinuvio.ds.NuvioButton
@@ -50,7 +54,10 @@ import pl.iptv.owntv.uinuvio.ds.NuvioColor
 import pl.iptv.owntv.uinuvio.ds.NuvioMedia
 import pl.iptv.owntv.uinuvio.ds.NuvioMediaCard
 import pl.iptv.owntv.uinuvio.ds.NuvioRadius
+import pl.iptv.owntv.uinuvio.ds.NuvioRatingAverage
+import pl.iptv.owntv.uinuvio.ds.NuvioRatingsRow
 import pl.iptv.owntv.uinuvio.ds.NuvioRowStatus
+import pl.iptv.owntv.uinuvio.ds.NuvioScore
 import pl.iptv.owntv.uinuvio.ds.NuvioSkeletonBox
 import pl.iptv.owntv.uinuvio.ds.NuvioSize
 import pl.iptv.owntv.uinuvio.ds.NuvioSpacing
@@ -65,6 +72,7 @@ import pl.iptv.owntv.uinuvio.engine.NuvioAiringKind
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
 import pl.iptv.owntv.uinuvio.engine.NuvioDetailedAiring
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
+import pl.iptv.owntv.uinuvio.engine.NuvioEpgCategories
 import pl.iptv.owntv.uinuvio.engine.NuvioMyListEntry
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
 import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
@@ -83,6 +91,7 @@ fun NuvioProgrammeDetailScreen(
     catchupDepth: NuvioCatchupDepth,
     coverResolver: NuvioCoverResolver,
     metaResolver: NuvioProgrammeMetaResolver,
+    fallbackBackdropBitmap: Bitmap? = null,
     onPlayLive: (NuvioChannel) -> Unit,
     onPlayArchive: (NuvioChannel, NuvioProgramme, Long) -> Unit,
     onBack: () -> Unit,
@@ -208,14 +217,35 @@ fun NuvioProgrammeDetailScreen(
                         ),
                     ),
             )
+        } else if (fallbackBackdropBitmap != null && !fallbackBackdropBitmap.isRecycled) {
+            Image(
+                bitmap = fallbackBackdropBitmap.asImageBitmap(),
+                contentDescription = showTitle,
+                modifier = Modifier.fillMaxSize().alpha(0.50f),
+                contentScale = ContentScale.Crop,
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to p.bg.copy(alpha = 0.45f),
+                            0.5f to p.bg.copy(alpha = 0.85f),
+                            1f to p.bg,
+                        ),
+                    ),
+            )
         }
 
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space20),
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space20),
-            contentPadding = PaddingValues(bottom = NuvioSpacing.Space40),
+            contentPadding = PaddingValues(
+                start = NuvioSpacing.Space40,
+                end = NuvioSpacing.Space40,
+                top = NuvioSpacing.Space24,
+                bottom = NuvioSpacing.Space40,
+            ),
         ) {
             // 1. Gorny pasek z powrotem i zegarem
             item {
@@ -264,15 +294,34 @@ fun NuvioProgrammeDetailScreen(
                         )
                     }
                     Column(
-                        Modifier.weight(1f),
+                        Modifier.weight(1f).padding(top = NuvioSpacing.Space4),
                         verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
                     ) {
-                        val isSeries = meta?.isSeries == true || episodes.size > 1 || programme.episodeLabel != null
+                        val isMovieFlag = NuvioEpgCategories.isMovie(programme.title, programme.category, programme.description) ||
+                            meta?.isSeries == false
+                        val isSeries = !isMovieFlag && (meta?.isSeries == true || episodes.size > 1 || programme.episodeLabel != null)
                         val typeLabel = when {
                             isSeries -> stringResource(R.string.nuvio_detail_type_series)
-                            programme.category?.contains("film", ignoreCase = true) == true || meta?.isSeries == false ->
-                                stringResource(R.string.nuvio_detail_type_film)
+                            isMovieFlag -> stringResource(R.string.nuvio_detail_type_film)
                             else -> stringResource(R.string.nuvio_detail_type_show)
+                        }
+                        val scores = remember(meta?.rating, programme.starRating) {
+                            buildList {
+                                val epgStar = programme.starRating
+                                    ?.replace(',', '.')
+                                    ?.substringBefore('/')
+                                    ?.trim()
+                                    ?.toDoubleOrNull()
+                                    ?.let { raw -> if (raw > 10.0) raw / 10.0 else raw }
+                                val metaRate = meta?.rating?.takeIf { it > 0.0 }
+                                if (metaRate != null) {
+                                    val lbl = meta?.sourceLabel?.takeIf { it.isNotBlank() && it != "EPG" } ?: "TMDB"
+                                    add(NuvioScore(lbl, metaRate, "%.1f".format(Locale.US, metaRate)))
+                                }
+                                if (epgStar != null && epgStar > 0.0) {
+                                    add(NuvioScore("EPG", epgStar, "%.1f".format(Locale.US, epgStar)))
+                                }
+                            }
                         }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
@@ -283,10 +332,13 @@ fun NuvioProgrammeDetailScreen(
                                 isPastCatchup -> NuvioTag(stringResource(R.string.nuvio_status_archive), NuvioTagKind.Archive)
                             }
                             NuvioTag(typeLabel, NuvioTagKind.Chip)
-                            programme.episodeLabel?.let { NuvioTag(it, NuvioTagKind.Badge) }
-                            meta?.year?.let { NuvioTag(it.toString(), NuvioTagKind.Chip) }
-                            meta?.rating?.takeIf { it > 0.0 }?.let { r ->
-                                NuvioTag(stringResource(R.string.nuvio_detail_rating, r), NuvioTagKind.BadgeStrong)
+                            if (!isMovieFlag) {
+                                programme.episodeLabel?.let { NuvioTag(it, NuvioTagKind.Badge) }
+                            }
+                            (meta?.year ?: programme.year)?.let { NuvioTag(it.toString(), NuvioTagKind.Chip) }
+                            programme.ageRating?.takeIf { it.isNotBlank() }?.let { NuvioTag(it, NuvioTagKind.Chip) }
+                            if (scores.isNotEmpty()) {
+                                NuvioRatingAverage(scores = scores)
                             }
                         }
 
@@ -295,16 +347,33 @@ fun NuvioProgrammeDetailScreen(
                             variant = NuvioTextVariant.Display,
                             lines = 2,
                         )
+                        if (!programme.subTitle.isNullOrBlank()) {
+                            NuvioText(
+                                text = programme.subTitle,
+                                variant = NuvioTextVariant.TitleShelf,
+                                tone = NuvioTone.Secondary,
+                                lines = 1,
+                            )
+                        }
 
                         val airLine = "${dateTimeFmt.format(Date(programme.startMs))} – ${timeFmt.format(Date(programme.stopMs))}"
                         val genresLine = meta?.genres?.takeIf { it.isNotEmpty() }?.take(4)?.joinToString(" · ")
-                        val metaSub = listOfNotNull(airLine, genresLine, programme.category ?: channel.categoryName).joinToString(" · ")
+                        val metaSub = listOfNotNull(
+                            airLine,
+                            genresLine,
+                            programme.category ?: channel.categoryName,
+                            programme.country?.takeIf { it.isNotBlank() },
+                            programme.lengthMin?.let { stringResource(R.string.nuvio_detail_runtime_min, it) },
+                        ).joinToString(" · ")
                         NuvioText(
                             text = metaSub,
                             variant = NuvioTextVariant.Label,
                             tone = NuvioTone.Secondary,
                             lines = 2,
                         )
+                        if (scores.size > 1) {
+                            NuvioRatingsRow(scores = scores)
+                        }
 
                         val overviewText = meta?.overview?.takeIf { it.isNotBlank() } ?: programme.description
                         if (!overviewText.isNullOrBlank()) {
@@ -518,9 +587,11 @@ fun NuvioProgrammeDetailScreen(
                 }
             }
 
-            // 6. Obsada i tworcy
-            val castList = meta?.cast.orEmpty()
-            val dirs = meta?.directors.orEmpty()
+            // 6. Obsada i tworcy (TMDB/TVDB + EPG.OVH credits)
+            val castList = meta?.cast?.takeIf { it.isNotEmpty() }
+                ?: programme.actors.map { NuvioPerson(it, "") }
+            val dirs = meta?.directors?.takeIf { it.isNotEmpty() }
+                ?: programme.directors
             if (castList.isNotEmpty() || dirs.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8)) {
@@ -566,6 +637,15 @@ fun NuvioProgrammeDetailScreen(
                     val cat = programme.category ?: channel.categoryName
                     if (!cat.isNullOrBlank()) {
                         DetailInfoRow(stringResource(R.string.nuvio_detail_category), cat)
+                    }
+                    programme.country?.takeIf { it.isNotBlank() }?.let {
+                        DetailInfoRow(stringResource(R.string.nuvio_detail_country), it)
+                    }
+                    programme.ageRating?.takeIf { it.isNotBlank() }?.let {
+                        DetailInfoRow(stringResource(R.string.nuvio_detail_age), it)
+                    }
+                    programme.lengthMin?.let {
+                        DetailInfoRow(stringResource(R.string.nuvio_detail_runtime), stringResource(R.string.nuvio_detail_runtime_min, it))
                     }
                     DetailInfoRow(
                         stringResource(R.string.nuvio_detail_airing),

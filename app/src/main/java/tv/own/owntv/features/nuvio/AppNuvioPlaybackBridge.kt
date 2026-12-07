@@ -1,6 +1,16 @@
 package tv.own.owntv.features.nuvio
 
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -10,7 +20,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.lang.ref.WeakReference
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -173,6 +187,8 @@ private class AppNuvioPlaybackBridge(
     @Volatile
     private var fullscreenActive = false
     private var launchJob: Job? = null
+    @Volatile
+    private var surfaceHostRef: WeakReference<View>? = null
 
     init {
         ramGuard.onStopPreview = {
@@ -380,8 +396,64 @@ private class AppNuvioPlaybackBridge(
         true
     }.getOrDefault(false)
 
+    override suspend fun captureLastFrame480x270(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
+        val host = surfaceHostRef?.get() ?: return null
+        val tex = findViewOfType<TextureView>(host)
+        if (tex != null && tex.isAvailable) {
+            return withContext(Dispatchers.Main) {
+                runCatching { tex.getBitmap(480, 270) }.getOrNull()
+            }
+        }
+        val sv = findViewOfType<SurfaceView>(host) ?: return null
+        if (!sv.holder.surface.isValid || sv.width <= 0 || sv.height <= 0) return null
+        return withTimeoutOrNull(250L) {
+            withContext(Dispatchers.Main) {
+                val bmp = Bitmap.createBitmap(480, 270, Bitmap.Config.ARGB_8888)
+                suspendCancellableCoroutine { cont ->
+                    runCatching {
+                        PixelCopy.request(
+                            sv,
+                            bmp,
+                            { res ->
+                                if (cont.isActive) {
+                                    if (res == PixelCopy.SUCCESS) cont.resume(bmp)
+                                    else {
+                                        bmp.recycle()
+                                        cont.resume(null)
+                                    }
+                                }
+                            },
+                            Handler(Looper.getMainLooper()),
+                        )
+                    }.onFailure {
+                        bmp.recycle()
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+        }
+    }
+
+    private inline fun <reified T : View> findViewOfType(root: View): T? {
+        if (root is T) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findViewOfType<T>(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
     @Composable
     override fun PlayerSurface(modifier: Modifier) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            surfaceHostRef = WeakReference(view)
+            onDispose {
+                if (surfaceHostRef?.get() === view) surfaceHostRef = null
+            }
+        }
         val liveOnExo by liveVm.liveOnExo.collectAsStateWithLifecycle()
         if (liveOnExo) {
             ExoPreviewSurface(

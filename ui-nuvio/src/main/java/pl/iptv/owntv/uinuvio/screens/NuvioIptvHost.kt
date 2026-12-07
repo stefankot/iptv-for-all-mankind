@@ -42,6 +42,7 @@ import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupUrls
 import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
 import pl.iptv.owntv.uinuvio.catchup.NuvioLiveRace
 import pl.iptv.owntv.uinuvio.catchup.NuvioProgrammeMetaResolver
+import pl.iptv.owntv.uinuvio.ds.NuvioBlurBitmap
 import pl.iptv.owntv.uinuvio.ds.NuvioDialogOverlay
 import pl.iptv.owntv.uinuvio.ds.NuvioIcon
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
@@ -116,6 +117,7 @@ fun NuvioIptvHost(
     var detailTarget by remember { mutableStateOf<Pair<NuvioChannel, NuvioProgramme>?>(null) }
     var detailReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
     var detailReturnArchivePosMs by remember { mutableLongStateOf(0L) }
+    var detailFallbackBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var playerReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
     var activeReminder by remember { mutableStateOf<NuvioReminder?>(null) }
     var activeStartAlert by remember { mutableStateOf<NuvioStartedShowAlert?>(null) }
@@ -226,15 +228,27 @@ fun NuvioIptvHost(
     fun openProgramme(channel: NuvioChannel, programme: NuvioProgramme, from: NuvioDest) {
         cancelLaunchJobs()
         bridge.stopPreview()
-        if (from == NuvioDest.PLAYER) {
-            detailReturnArchivePosMs = if (activeArchiveProg != null) bridge.snapshot.value.positionMs.coerceAtLeast(0L) else 0L
-            bridge.exitPlayer()
-        } else {
-            detailReturnArchivePosMs = 0L
-        }
+        detailFallbackBitmap = null
         detailTarget = channel to programme
         detailReturnDest = from
-        dest = NuvioDest.PROGRAMME
+        if (from == NuvioDest.PLAYER) {
+            detailReturnArchivePosMs = if (activeArchiveProg != null) bridge.snapshot.value.positionMs.coerceAtLeast(0L) else 0L
+            scope.launch {
+                val rawFrame = runCatching { bridge.captureLastFrame480x270() }.getOrNull()
+                if (rawFrame != null) {
+                    val blurred = runCatching {
+                        NuvioBlurBitmap.blurScaled(rawFrame, cacheKey = "frame_${channel.id}_${programme.startMs}")
+                    }.getOrNull()
+                    detailFallbackBitmap = blurred
+                    if (blurred !== rawFrame && !rawFrame.isRecycled) rawFrame.recycle()
+                }
+                bridge.exitPlayer()
+                dest = NuvioDest.PROGRAMME
+            }
+        } else {
+            detailReturnArchivePosMs = 0L
+            dest = NuvioDest.PROGRAMME
+        }
     }
 
     // Gwarancja wznowienia strumienia po powrocie z tla w pelnym ekranie (bez czarnego ekranu).
@@ -532,6 +546,7 @@ fun NuvioIptvHost(
                             catchupDepth = catchupDepth,
                             coverResolver = coverResolver,
                             metaResolver = metaResolver,
+                            fallbackBackdropBitmap = detailFallbackBitmap,
                             onPlayLive = { ch -> launchLive(ch) },
                             onPlayArchive = { ch, pr, off -> launchArchive(ch, pr, off) },
                             onBack = {

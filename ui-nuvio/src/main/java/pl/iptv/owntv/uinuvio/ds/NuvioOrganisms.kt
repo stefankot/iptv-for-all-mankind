@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -35,8 +36,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -485,6 +492,91 @@ fun NuvioEpgGridHeader(
                         .background(p.live),
                 )
             }
+        }
+    }
+}
+
+enum class NuvioPlayerMode { LIVE, DELAY, ARCHIVE, LEANBACK }
+
+/**
+ * Organizm `NPlayerControls` 1:1 z Niunia (`PlayerLive.dc.html`, `PlayerLiveArchive.dc.html`,
+ * `PlayerSeries.dc.html`, `PlayerLeanback.dc.html`):
+ * przyciski sterowania ZAWSZE NAD paskiem postępu [NuvioSeekBar].
+ */
+@Composable
+fun NuvioPlayerControls(
+    mode: NuvioPlayerMode,
+    seekFraction: Float,
+    seekColor: Color,
+    seekFocused: Boolean,
+    seekFocusRequester: FocusRequester,
+    onSeekFocusChange: (Boolean) -> Unit,
+    onSeekStep: (Int) -> Unit,
+    onSeekOk: () -> Unit,
+    startTimeText: String,
+    endTimeText: String,
+    bufferFraction: Float? = null,
+    headerContent: @Composable ColumnScope.() -> Unit,
+    buttonsRow: @Composable ColumnScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    belowSeekContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val p = NuvioColor
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (mode == NuvioPlayerMode.LEANBACK) NuvioSpacing.Space8 else NuvioSpacing.Space12),
+    ) {
+        headerContent()
+        buttonsRow()
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NuvioText(
+                text = startTimeText,
+                variant = NuvioTextVariant.Caption,
+                lines = 1,
+            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .focusRequester(seekFocusRequester)
+                    .onFocusChanged { onSeekFocusChange(it.isFocused) }
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown) {
+                            when (ev.key) {
+                                Key.DirectionLeft -> {
+                                    onSeekStep(-1)
+                                    return@onPreviewKeyEvent true
+                                }
+                                Key.DirectionRight -> {
+                                    onSeekStep(1)
+                                    return@onPreviewKeyEvent true
+                                }
+                                else -> Unit
+                            }
+                        }
+                        false
+                    }
+                    .nuvioOk(onFocus = onSeekFocusChange) { onSeekOk() },
+            ) {
+                NuvioSeekBar(
+                    fraction = seekFraction,
+                    color = seekColor,
+                    focused = seekFocused,
+                    bufferFraction = bufferFraction,
+                )
+            }
+            NuvioText(
+                text = endTimeText,
+                variant = NuvioTextVariant.Caption,
+                tone = if (mode == NuvioPlayerMode.LIVE) NuvioTone.Live else NuvioTone.Primary,
+                lines = 1,
+            )
+        }
+        if (belowSeekContent != null) {
+            belowSeekContent()
         }
     }
 }

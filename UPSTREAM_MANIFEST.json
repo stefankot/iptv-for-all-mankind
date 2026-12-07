@@ -80,7 +80,7 @@
       "name": "NuvioFork-Niunia-Kicia",
       "repo": "https://github.com/ahXN00/NuvioTV / lokalny NuvioFork",
       "commit_or_ref": "NuvioFork HEAD (skin/niunia + skin/kicia)",
-      "mechanism": "ForgeCategoryRules (EPG category taxonomy), NiuniaRatings (OKLab score pill interpolation), NiuniaOrganisms layout architecture",
+      "mechanism": "ForgeCategoryRules (EPG category taxonomy), NiuniaRatings (OKLab score pill interpolation), NiuniaOrganisms layout architecture, NativeBlur CPU fallback pattern (480x270 StackBlur)",
       "license": "GPL-3.0"
     },
     {

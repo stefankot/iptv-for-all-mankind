@@ -547,7 +547,7 @@ fun NuvioSeekBar(
     val p = NuvioColor
     val barH = if (focused) NuvioSize.TrackHFocus else NuvioSize.TrackH
     Box(
-        modifier = modifier.height(NuvioSize.Knob + 4.dp),
+        modifier = modifier.height(NuvioSize.Knob + 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
@@ -575,10 +575,14 @@ fun NuvioSeekBar(
             )
         }
         val k = knobFraction.coerceIn(0f, 1f)
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(NuvioSize.Knob)) {
-            val radius = (NuvioSize.Knob.toPx() / 2f) * if (focused) 1.15f else 0.9f
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(NuvioSize.Knob + 8.dp)) {
+            val radius = if (focused) 10.dp.toPx() else 8.dp.toPx()
             val x = (size.width * k).coerceIn(radius, (size.width - radius).coerceAtLeast(radius))
-            drawCircle(color = color, radius = radius, center = androidx.compose.ui.geometry.Offset(x, size.height / 2f))
+            val cy = size.height / 2f
+            if (focused) {
+                drawCircle(color = p.focus.copy(alpha = 0.28f), radius = radius + 4.dp.toPx(), center = androidx.compose.ui.geometry.Offset(x, cy))
+            }
+            drawCircle(color = color, radius = radius, center = androidx.compose.ui.geometry.Offset(x, cy))
         }
     }
 }
