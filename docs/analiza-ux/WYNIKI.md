@@ -101,8 +101,8 @@ Waga: **1** = blokuje albo myli Panią Ewę, **2** = poważnie utrudnia, **3** =
 - **Makieta:** N07, N08. **DS: zmiana Z-26** — `NInput seek ads` (bloki reklam), token `ad-segment`.
 
 ### 11. Opis programu i przypomnienia: główny przycisk zależy od czasu (waga 1–2)
-- **Problem:** fokus startuje na „Przewodnik” (wstecz); „Oglądaj z archiwum” i „Oznacz obejrzane” przy programie, który jeszcze się nie zaczął; opis innego programu ucięty „k…”; w „Odkrywaj” OK otwiera szczegóły zamiast odtwarzania (S05, S10). Przypomnienie o CSI (AXN, 17:10) nie pokazało się wcale — ani przed startem, ani w chwili startu; „Przypomnij mi” jest tylko na stronie programu otwieranej długim OK w siatce (w menu kanału go nie ma), potwierdzeniem jest sama zmiana przycisku, listy przypomnień nie ma; dla trwającego programu fokus startuje na „Oglądaj z archiwum” (S24).
-- **Rozwiązanie:** trwa → „Oglądaj na żywo” (fokus) + „Od początku”; później → „Przypomnij mi” (fokus) + „Oglądaj kanał teraz”; minął z archiwum → „Oglądaj” + „jeszcze N dni”; minął bez archiwum → „Nie da się już obejrzeć” + następna emisja. Bez „Oznacz obejrzane”. Przypomnienie: „Przypomnij o następnym programie” także w menu „Więcej” kanału; po ustawieniu komunikat „Przypomnę 2 minuty przed startem”; okno przypomnienia 2 min przed startem, także w trakcie oglądania innego kanału (OK = przełącz, Wstecz = zostań); lista w Ustawieniach → Przypomnienia.
+- **Problem:** fokus startuje na „Przewodnik” (wstecz); „Oglądaj z archiwum” i „Oznacz obejrzane” przy programie, który jeszcze się nie zaczął; opis innego programu ucięty „k…”; w „Odkrywaj” OK otwiera szczegóły zamiast odtwarzania (S05, S10). Przypomnienia o CSI (AXN, 17:10) tester nie zauważył, choć patrzył na ekran co 12–20 s. Według kodu pojawiło się najpewniej ok. 17:07, ale tylko na 10 s, jako mały napis w prawym górnym rogu, bez przycisku (nie da się z niego przełączyć). Potem aplikacja sama skasowała przypomnienie, stąd przycisk znów „Przypomnij mi”. Działa tylko przy otwartej aplikacji. „Przypomnij mi” jest tylko na stronie programu otwieranej długim OK w siatce (w menu kanału go nie ma), potwierdzeniem jest sama zmiana przycisku, listy przypomnień nie ma; dla trwającego programu fokus startuje na „Oglądaj z archiwum” (S24).
+- **Rozwiązanie:** trwa → „Oglądaj na żywo” (fokus) + „Od początku”; później → „Przypomnij mi” (fokus) + „Oglądaj kanał teraz”; minął z archiwum → „Oglądaj” + „jeszcze N dni”; minął bez archiwum → „Nie da się już obejrzeć” + następna emisja. Bez „Oznacz obejrzane”. Przypomnienie: „Przypomnij o następnym programie” także w menu „Więcej” kanału; po ustawieniu komunikat „Przypomnę 2 minuty przed startem”; okno przypomnienia 2 min przed startem, także w trakcie oglądania innego kanału (OK = przełącz, Wstecz = zostań). Okno zostaje do startu programu albo do naciśnięcia, jak istniejące już okno „Zaczyna się Twój program”. Przypomnienie znika z listy dopiero po reakcji widza. Lista w Ustawieniach → Przypomnienia.
 - **Makieta:** N11, N11b, N14, N22 (przypomnienie), N18. **DS:** istniejące (`NHero detail`, `NButton haze`, `NContentBlock toast`).
 
 ### 12. Błędy i puste stany prostym językiem (waga 2)
@@ -134,6 +134,37 @@ Waga: **1** = blokuje albo myli Panią Ewę, **2** = poważnie utrudnia, **3** =
 - **Problem:** okno „Wyjść z aplikacji?” z fokusem na „Zostań” jest dobre, ale z głębi listy jedno Wstecz od razu o nie pyta, jego tekst odwołuje się do nazw klawiszy („Naciśnij Wyjdź… lub Wstecz”), a po HOME fokus wraca na „Szukaj” zamiast tam, gdzie był (S15). „Dla dzieci” to tylko filtr — jeden ruch do wszystkich kanałów; PIN-u nie ma na ekranie Ustawień (S19, S14).
 - **Rozwiązanie:** okno wyjścia zostaje; Wstecz w liście najpierw na górę, dopiero tam pytanie; tekst bez nazw klawiszy; po HOME fokus tam, gdzie był. „Tryb dla dzieci” w Ustawieniach (tylko kanały dla dzieci, wyjście PIN-em); kanał z PIN-em od razu z klawiaturą (cyfry pilota działają); brak internetu sam próbuje ponownie.
 - **Makieta:** N20, N18, N23, N24. **DS:** istniejące (`NOverlay dialog`, `NCollection keys`, `NListRow setting`).
+
+### 18. Lista kanałów bez szarpania (waga 2)
+- **Problem:** przy przewijaniu listy „Wszystkie” w dół ginie 30% klatek (90. percentyl 28 ms przy normie 16 ms). Lista skacze, choć fokus nadąża. Siatka w bok jest płynna: 1,6% (S21).
+- **Prawdopodobna przyczyna (z kodu, niezmierzona):**
+  - Każde ▼ zmienia wspólny stan ekranu (wybrany kanał i program). Czyta go każdy widoczny wiersz i podgląd, więc przy każdym naciśnięciu przerysowuje się wszystko.
+  - Ok. 80 ms później aplikacja wczytuje program dla nowych wierszy, od razu z opisami i z okna wielu godzin. Wpisuje go do jednej wspólnej mapy, więc wszystkie wiersze przerysowują się drugi raz, w trakcie przewijania.
+  - Miejsce w kodzie: `NuvioLiveTvScreen.kt` (`selectedChannel`, `rowGuides`, `loadGuideRow(…, withDescription = true)`).
+- **Rozwiązanie:**
+  - Wiersz przerysowuje się tylko wtedy, gdy zmienia się on sam.
+  - Program dla wierszy wczytywany z wyprzedzeniem (ekran w przód) i bez opisów. Opis wczytywany tylko dla programu z fokusem.
+  - Cel jak w siatce: poniżej 5% zgubionych klatek na JMGO. Pomiar tym samym przebiegiem (25 × ▼, `dumpsys gfxinfo`).
+- **Makieta:** nie dotyczy. **DS:** nie dotyczy.
+
+## Co już jest w kodzie — do podłączenia
+Części rekomendacji nie trzeba pisać od zera. Kod jest w tej aplikacji (bez wejścia w interfejsie) albo w forku Nuvio. Szczegóły: `STRUKTURA-APLIKACJI.md`, § 3 i § 7 („poz.” = wiersz tabeli § 7.1).
+
+| Pkt | Co jest | Gdzie | Uwagi |
+| --- | --- | --- | --- |
+| 2 | baner przy zmianie kanału: numer, nazwa, teraz / potem, parametry obrazu | fork: `ui/reshaped/livetv/LiveTvPlayerOverlay`, `LiveTvStreamDetails` (poz. 1) | tu pasek z nazwą, bez numeru, widać tylko wtedy, gdy był już na ekranie |
+| 5 | lista kanałów w odtwarzaczu | tu: „Szybka lista kanałów” (przytrzymane ▲ albo Opcje); fork: lista z kategoriami i ramówką kanału (poz. 2) | dziś tylko nazwa i kategoria, bez programu |
+| 7 | lista grup „Pokaż kanały”, ukrywanie i kolejność grup | tu: panel „Filtry grup playlisty” (`NuvioChannelFiltersPanel`) — nic go nie otwiera; fork: poz. 3 | |
+| 7 | filtr języka | fork: słownik przedrostków list i filtr języka (poz. 9) | tu tylko kraj |
+| 4 | rząd „Teraz na Twoich kanałach” | fork: „Twoje kanały” = oglądane ≥ 3 razy w 14 dni (`fork/tv/Following`, poz. 5) | tu zostało obserwowanie seriali po 2 odcinkach i nawyki (`NuvioHabitEngine`) |
+| 4, 16 | „Usuń z Oglądaj dalej” | fork: usuwanie z historii (poz. 10) | |
+| 6 | przewodnik bez pustych wierszy na górze | fork: kanały bez programu na końcu grupy (poz. 6), automatyczny przewodnik epg.ovh dla polskich kanałów (poz. 7) | |
+| 8 | szukanie głosem | fork: `fork/voice` (poz. 16) | luka DS: brak ikony mikrofonu |
+| 11 | okno przypomnienia z przyciskami | tu: okno „Zaczyna się Twój program” (`NuvioDialogOverlay`: „Przełącz teraz” / „Zamknij”, fokus na pierwszym) | dziś przypomnienie to 10 s napisu bez przycisku |
+| 11 | strona programu: inne emisje, „Obserwuj”, „Obejrzyj teraz w VOD” | tu: panel programu (`NuvioProgrammePanel`) — nic go nie otwiera | |
+| 13, 14 | jedno ustawienie mniej | tu: „Widoczność półek w Odkrywaj” nic nie zmienia (ekran Odkrywaj go nie czyta) | usunąć razem z pigułką „Odkrywaj” |
+| 17 | tryb dla dzieci z PIN-em, blokada przypadkowego wyjścia | fork: profile z PIN-em (poz. 20), 5 × Wstecz → menu z PIN-em (poz. 19) | |
+| 4 | rząd „Moja lista” (jeśli projekt go przewidzi) | tu: dane „Moja Lista” są, wejścia brak | |
 
 ## Słownik — jedna nazwa na jedną rzecz
 Dziś ta sama rzecz ma 3–5 nazw albo znaków (pełna tabela: `PARTIA3-spojnosc.md`). W całej aplikacji i w makiecie:
@@ -188,7 +219,7 @@ Dziś ta sama rzecz ma 3–5 nazw albo znaków (pełna tabela: `PARTIA3-spojnosc
 - „Pełne ustawienia systemowe OwnTV” (S14) — wejście zablokowały uprawnienia w teście; PIN, rozmiar tekstu i język mogą być tam.
 - Biblioteka filmów i seriali z odcinkami i „następnym odcinkiem” (S18) — poza „Odkrywaj” nie znaleziona; sprawdzono tylko seriale na żywo.
 - Prawdziwy błąd strumienia (S13) — kanał „Niedostępny” zagrał; działanie ↺ „od początku” na żywo (S11).
-- Okno przypomnienia (w S24 nie pokazało się; ekran sprawdzany co 12–20 s, więc krótkiego komunikatu nie da się całkiem wykluczyć), przypomnienie podczas oglądania innego kanału, utrata sieci (S25 — nie przez ADB po Wi-Fi).
+- Okno przypomnienia: w S24 niezauważone. Według kodu to 10 s małego napisu ok. 3 min przed startem (pkt 11); do potwierdzenia nagraniem ekranu zamiast zrzutów. Niesprawdzone też: przypomnienie podczas oglądania innego kanału i utrata sieci (S25). Plan tych testów: `HANDOFF.md`, „Partia 4”.
 - Skutki testów: w „Wznów” zostały karty „Fakty” (TVN), „Fakty” (TVN 24 BiS) i „Ranking Mazura” — aplikacja nie pozwala ich usunąć (S16). 13 Ulica jest w ulubionych (w S12 przypadkowe OK na przełączniku; stan po teście sprawdzony na liście). Strefa czasowa JMGO: Europe/Warsaw (zmieniona na początku audytu).
 - Wyszarzenia programów spoza okna archiwum — nie znalezione w 4 dniach wstecz (pełne 7 dni nieprzejrzane).
 - Wpisywanie tekstu z adb nie działa w polu Szukaj (literówki sprawdzone strzałkami).
