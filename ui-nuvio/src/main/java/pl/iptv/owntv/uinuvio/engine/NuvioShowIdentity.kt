@@ -30,6 +30,10 @@ object NuvioShowIdentity {
     private val EPISODE_WORD = Regex("""\b(?:odc|odcinek|ep|episode|folge|cz|czesc)\.?\s*(\d{1,4})\b""", RegexOption.IGNORE_CASE)
     private val SEASON_WORD = Regex("""\b(?:sezon|season|seria|staffel)\s*(\d{1,2})\b""", RegexOption.IGNORE_CASE)
     private val BRACKET_NUMBER = Regex("""[(\[]\s*(\d{1,4})\s*[)\]]""")
+    private val BRACKET_ANNOTATION = Regex(
+        """[(\[]\s*(?:powt\.?|powtorka|powtorzenie|premiera|retransmisja|live|na zywo|rerun|repeat|bis|hd|uhd|4k)\s*[)\]]""",
+        RegexOption.IGNORE_CASE,
+    )
     private val DISPLAY_SUFFIX = Regex(
         """\s*(?:[\(\[]\s*(?:(?:odc\.?|odcinek|ep\.?|cz\.?|część|czesc|sez\.?|sezon)\s*)?\d+(?:\s*/\s*\d+)?\s*[\)\]]|\bS\d{1,2}\s*[Ex]\s*\d{1,3}\b|(?:[-–,]?\s*(?:odc\.?|odcinek|ep\.?|cz\.?|część|czesc|sez\.?|sezon)\s*\d+(?:\s*/\s*\d+)?))\s*$""",
         RegexOption.IGNORE_CASE,
@@ -47,6 +51,7 @@ object NuvioShowIdentity {
         text = EPISODE_WORD.replace(text, " ")
         text = SEASON_WORD.replace(text, " ")
         text = BRACKET_NUMBER.replace(text, " ")
+        text = BRACKET_ANNOTATION.replace(text, " ")
         text = NON_WORD.replace(text, " ")
         return SPACES.replace(text, " ").trim()
     }
