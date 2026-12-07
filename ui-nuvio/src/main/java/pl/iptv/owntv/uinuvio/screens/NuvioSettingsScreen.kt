@@ -505,7 +505,7 @@ private suspend fun readExtTelemetry(
     var vodGroups = 0L
     runCatching {
         db.useReaderConnection { conn ->
-            conn.usePrepared("SELECT COUNT(*) FROM epg_programmes") { stmt ->
+            conn.usePrepared("SELECT COALESCE(MAX(rowid), 0) FROM epg_programmes") { stmt ->
                 if (stmt.step()) ftsRows = stmt.getLong(0)
             }
             conn.usePrepared("SELECT media_type, COUNT(*) FROM ext_group GROUP BY media_type") { stmt ->

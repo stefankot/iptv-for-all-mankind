@@ -3299,9 +3299,11 @@ class LivePreviewEngine(
             // No FLAG_DETECT_ACCESS_UNITS: it makes the H.264 reader split pictures itself, which hands
             // the decoder frames with repeated timestamps; MediaTek (c2.mtk.avc) and V4L2 (c2.v4l2.avc)
             // decoders then show a few frames and freeze while the sound plays on. HEVC is not affected.
-            // Not FLAG_ALLOW_NON_IDR_KEYFRAMES either: a feed with no IDR never renders a first frame, and
-            // on MStar hardware decoders (JMGO) non-IDR frames stall 12s until watchdog handoff.
-            val tsFlags = 0
+            // Fast first frame (1:1 NuvioFork LiveTvPreview / LiveTvTsFlags): many broadcast restreams
+            // (TVP 1/2 HD, Teletoon+ HD) send no IDR frame or rare IDRs and frequent recovery-point
+            // I-frames; allowing non-IDR keyframes avoids multi-second waits before the first frame.
+            // Keep FLAG_DETECT_ACCESS_UNITS disabled (MediaTek/V4L2 H.264 timestamp repeat freeze).
+            val tsFlags = androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
             val cc1 = androidx.media3.common.Format.Builder()
                 .setSampleMimeType(androidx.media3.common.MimeTypes.APPLICATION_CEA608)
                 .setAccessibilityChannel(1) // CC1 — the standard primary caption channel
@@ -3320,6 +3322,7 @@ class LivePreviewEngine(
                 // Read per playlist load, so the setting needs no cache reset.
                 .setPlaylistParserFactory(SdrVariants.ParserFactory { preferSdr })
                 .setExtractorFactory(DefaultHlsExtractorFactory(tsFlags, true))
+                .setAllowChunklessPreparation(true)
                 // Media3 defaults this to zero, which it documents as an *infinite* timeout: a rendition
                 // whose chunk can't be timestamp-aligned with the primary one parks its loading thread in
                 // an unbounded wait(), so that track never produces a sample and the player sits in
