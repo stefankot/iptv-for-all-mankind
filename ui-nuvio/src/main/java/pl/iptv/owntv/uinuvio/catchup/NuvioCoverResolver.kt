@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -172,31 +173,25 @@ class NuvioCoverResolver(
         tvOnly: Boolean,
         queries: List<String>,
         preferPoster: Boolean,
-    ): String? {
-        var result: String? = null
-        try {
-            lock()
-            seriesSharedHqArt[key]?.let { return it }
-            memCache[key]?.let { existing ->
-                val ttl = if (existing.kind == KIND_MISS) MISS_TTL_MS else CACHE_TTL_MS
-                if (now - existing.savedAtMs <= ttl && (existing.kind == KIND_HQ || existing.kind == KIND_MISS)) {
-                    return existing.url
-                }
+    ): String? = withLock {
+        seriesSharedHqArt[key]?.let { return@withLock it }
+        memCache[key]?.let { existing ->
+            val ttl = if (existing.kind == KIND_MISS) MISS_TTL_MS else CACHE_TTL_MS
+            if (now - existing.savedAtMs <= ttl && (existing.kind == KIND_HQ || existing.kind == KIND_MISS)) {
+                return@withLock existing.url
             }
-            result = ioSemaphore.withPermit {
-                fetchHqCascade(queries, tvOnly, preferPoster)
-            }
-            if (result != null) {
-                memCache[key] = CacheItem(result, now, KIND_HQ)
-                seriesSharedHqArt[key] = result!!
-            } else {
-                memCache[key] = CacheItem(null, now, KIND_MISS)
-            }
-            persistCacheThrottled()
-        } finally {
-            unlock()
         }
-        return result
+        val result = ioSemaphore.withPermit {
+            fetchHqCascade(queries, tvOnly, preferPoster)
+        }
+        if (result != null) {
+            memCache[key] = CacheItem(result, now, KIND_HQ)
+            seriesSharedHqArt[key] = result
+        } else {
+            memCache[key] = CacheItem(null, now, KIND_MISS)
+        }
+        persistCacheThrottled()
+        result
     }
 
     /**
