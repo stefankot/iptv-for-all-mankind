@@ -1060,6 +1060,7 @@ fun NuvioLiveTvScreen(
             LazyRow(
                 modifier = Modifier.onFocusChanged { if (it.hasFocus) gridFocused = false },
                 horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                verticalAlignment = Alignment.CenterVertically,
                 contentPadding = PaddingValues(top = NuvioSpacing.Space4),
             ) {
                 item {
@@ -1101,8 +1102,7 @@ fun NuvioLiveTvScreen(
                         NuvioDivider(
                             Modifier
                                 .height(20.dp)
-                                .width(NuvioSize.Stroke1)
-                                .align(Alignment.CenterVertically),
+                                .width(NuvioSize.Stroke1),
                         )
                     }
                 }

@@ -338,6 +338,7 @@ fun NuvioDiscoverScreen(
                 }
             }
         }
+    }
     menuTile?.let { tile ->
         val pr = tile.programme
         val isFollowed = pr != null && followedShows.any {
