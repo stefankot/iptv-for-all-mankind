@@ -1,10 +1,10 @@
 # Audyt UX aplikacji IPTV (`pl.iptv.owntv`) na JMGO — wyniki i rekomendacje (07.12.2026)
 
-0 poprawek w aplikacji (audyt bez zmian w kodzie); na urządzeniu sprawdzono 20 ścieżek (S01–S20) i zmierzono start aplikacji; spójność słów i czytelność oceniono na zrzutach (S22, S23).
+0 poprawek w aplikacji (audyt bez zmian w kodzie); na urządzeniu sprawdzono 22 ścieżki (S01–S21, S24) i zmierzono start aplikacji; spójność słów i czytelność oceniono na zrzutach (S22, S23).
 
 - **Nowa makieta (canvas):** https://claude.ai/artifact/7jmauaCFuQ5yLMHoCqK8cE — strona „Nowa makieta IPTV” (31 ekranów N01–N25, przy każdym notatka „co i dlaczego”), strona „Stara makieta IPTV (kopia)” (17 ekranów 1:1).
 - **Źródła makiety:** `nuvio-tv-interface/rebuild-iptv/` (`nowa.py` generuje ekrany, `build.py` sprawdza i robi kopię do canvas). Tylko komponenty Niunia (DS 2.6.0), bez stylów na ekranach.
-- **Notatki z urządzenia:** `PARTIA1A.md` (S01–S05), `PARTIA1B.md` (S06–S10), `PARTIA2.md` (S11–S20), `PARTIA3-spojnosc.md` (spójność słów i czytelność ze zrzutów: S22, S23), zrzuty 960 px w `shots/`.
+- **Notatki z urządzenia:** `PARTIA1A.md` (S01–S05), `PARTIA1B.md` (S06–S10), `PARTIA2.md` (S11–S20), `PARTIA3-spojnosc.md` (spójność słów i czytelność ze zrzutów: S22, S23), `PARTIA3-urzadzenie.md` (wydajność S21, przypomnienia S24), zrzuty 960 px w `shots/`.
 - **Persona:** Pani Ewa, 50+, Warszawa, nietechniczna; wieczorem wiadomości i seriale; nie zna słów EPG, catch-up, VOD.
 
 ## Stara plansza → nowa (dla wdrożenia)
@@ -30,10 +30,11 @@ Aplikacja ma dobre fundamenty (wyraźny biały fokus, szybkie reakcje na pilota,
 ## Zgodność ze standardami TV (pomiary)
 | Standard | Wynik | Stan |
 | --- | --- | --- |
-| Obraz < 2 s od OK (TTFF) | na żywo: pełny ekran 1,9 s, obraz ok. 4 s; archiwum 4,6–5,0 s; część archiwum nie startuje wcale (> 35 s), błąd po 20–25 s | ✗ |
+| Obraz < 2 s od OK (TTFF) | na żywo: pełny ekran 1,9 s, obraz ok. 4 s; archiwum 4,6–5,0 s; część archiwum nie startuje wcale (> 35 s), błąd po 20–25 s; dźwięk z listy (S21): 1,1–1,2 s na 3 z 4 kanałów, 3,7 s na jednym, bez wskaźnika ładowania | ✗ |
 | Reakcja fokusu < 100 ms | natychmiast (chipy, wiersze, siatka) | ✓ |
 | Zimny start < 4 s | pierwsza klatka 1,0 s (3 pomiary, szkielet ekranu); treść widać po 3,6–5,1 s; ciepły start 0,22 s | ~ |
-| Zmiana kanału CH± | dźwięk po 1,4–3,3 s, w tym czasie czarny ekran bez nazwy kanału | ✗ |
+| Zmiana kanału CH± | S04: dźwięk po 1,4–3,3 s, w tym czasie czarny ekran bez nazwy kanału; S21: 1,1–1,7 s, nakładka z samą nazwą, bez numeru | ✗ |
+| Płynność (klatka ≤ 16 ms) | siatka przewodnika: 1,6% zgubionych klatek ✓; lista „Wszystkie”: 30% zgubionych, 90. percentyl 28 ms — odczuwalne szarpanie | ~ |
 | ≤ 3 naciśnięcia do oglądania | wznowienie: 1 ✓; kanał po nazwie: ok. 15; program o 20:00: 13–15; wczoraj: 12–60; szukanie „fakty”: 27 + 6 | ✗ |
 | Menu 4–5 pozycji z podpisami | 4 pigułki + 14 chipów w jednym rzędzie (ostatni ucięty), „Dziś”/„Odkrywaj” niejasne | ✗ |
 | „Oglądaj dalej” jako pierwszy rząd | jest, ale z duplikatami i kanałami na żywo jako „Wznów 362:00” | ~ |
@@ -99,10 +100,10 @@ Waga: **1** = blokuje albo myli Panią Ewę, **2** = poważnie utrudnia, **3** =
 - **Rozwiązanie:** wznowienie zawsze z miejsca przerwania; bloki reklam na pasku + w trakcie reklamy przycisk „Pomiń reklamę” z fokusem; w nagłówku „Z ARCHIWUM · wczoraj 21:00–22:00 · jeszcze 6 dni”; przy oglądaniu z opóźnieniem żółty pasek „−41 min” + słowami, co to znaczy („oglądasz od początku”, „1 min za transmisją”), pasek z pozycją i krawędzią „NA ŻYWO”, pierwszy przycisk „Na żywo”; po nim od razu plakietka NA ŻYWO.
 - **Makieta:** N07, N08. **DS: zmiana Z-26** — `NInput seek ads` (bloki reklam), token `ad-segment`.
 
-### 11. Opis programu: główny przycisk zależy od czasu (waga 2)
-- **Problem:** fokus startuje na „Przewodnik” (wstecz); „Oglądaj z archiwum” i „Oznacz obejrzane” przy programie, który jeszcze się nie zaczął; opis innego programu ucięty „k…”; w „Odkrywaj” OK otwiera szczegóły zamiast odtwarzania. (S05, S10)
-- **Rozwiązanie:** trwa → „Oglądaj na żywo” (fokus) + „Od początku”; później → „Przypomnij mi” (fokus) + „Oglądaj kanał teraz”; minął z archiwum → „Oglądaj” + „jeszcze N dni”; minął bez archiwum → „Nie da się już obejrzeć” + następna emisja. Bez „Oznacz obejrzane”.
-- **Makieta:** N11, N11b, N22 (przypomnienie). **DS:** istniejące (`NHero detail`, `NButton haze`).
+### 11. Opis programu i przypomnienia: główny przycisk zależy od czasu (waga 1–2)
+- **Problem:** fokus startuje na „Przewodnik” (wstecz); „Oglądaj z archiwum” i „Oznacz obejrzane” przy programie, który jeszcze się nie zaczął; opis innego programu ucięty „k…”; w „Odkrywaj” OK otwiera szczegóły zamiast odtwarzania (S05, S10). Przypomnienie o CSI (AXN, 17:10) nie pokazało się wcale — ani przed startem, ani w chwili startu; „Przypomnij mi” jest tylko na stronie programu otwieranej długim OK w siatce (w menu kanału go nie ma), potwierdzeniem jest sama zmiana przycisku, listy przypomnień nie ma; dla trwającego programu fokus startuje na „Oglądaj z archiwum” (S24).
+- **Rozwiązanie:** trwa → „Oglądaj na żywo” (fokus) + „Od początku”; później → „Przypomnij mi” (fokus) + „Oglądaj kanał teraz”; minął z archiwum → „Oglądaj” + „jeszcze N dni”; minął bez archiwum → „Nie da się już obejrzeć” + następna emisja. Bez „Oznacz obejrzane”. Przypomnienie: „Przypomnij o następnym programie” także w menu „Więcej” kanału; po ustawieniu komunikat „Przypomnę 2 minuty przed startem”; okno przypomnienia 2 min przed startem, także w trakcie oglądania innego kanału (OK = przełącz, Wstecz = zostań); lista w Ustawieniach → Przypomnienia.
+- **Makieta:** N11, N11b, N14, N22 (przypomnienie), N18. **DS:** istniejące (`NHero detail`, `NButton haze`, `NContentBlock toast`).
 
 ### 12. Błędy i puste stany prostym językiem (waga 2)
 - **Problem:** „Uszkodzony strumień lub nieobsługiwany kodek”, „zostanie pominięty przy przełączaniu przez 24 godziny”, „Dodaj listę M3U lub konto Xtream w źródłach”, „Te kanały nie mają jeszcze programu EPG”; w opcjach kanału „Dopasuj przewodnik EPG ch854”, „catch-up”, „Archiwum 7 dni”, „Widok kinowy”, „Skróty pilota (Live TV)”; pierwsze Wstecz w oknie błędu i w oknie opcji kanału nie działa. (S03, S05, S09, S10, S12)
@@ -163,7 +164,7 @@ Dziś ta sama rzecz ma 3–5 nazw albo znaków (pełna tabela: `PARTIA3-spojnosc
 | długie OK | lista: okno „Opcje” albo strona programu; odtwarzacz: jak OK | zawsze „Więcej” dla tego, co ma fokus |
 | MENU | odtwarzacz: nic | jak długie OK |
 | INFO | czytelny panel o programie (dobry); nie znika po zmianie kanału | jak dziś; po zmianie kanału baner zamiast panelu |
-| Wstecz | działa za pierwszym razem (poza oknem błędu i „Opcje”); z głębi listy od razu „Wyjść?” | zamyka warstwę; w liście najpierw na górę; na starcie pytanie z „Zostań” |
+| Wstecz | działa za pierwszym razem (poza oknem błędu i „Opcje”); w odtwarzaczu pierwsze Wstecz otwiera nakładkę, dopiero drugie wychodzi (S21); z głębi listy od razu „Wyjść?” | zamyka warstwę; w odtwarzaczu bez nakładki od razu wraca do listy; w liście najpierw na górę; na starcie pytanie z „Zostań” |
 | cyfry | odtwarzacz: przełącza po 1 cyfrze, bez numeru; przewodnik: nic | numer kanału na ekranie, 2 s na kolejną cyfrę; odtwarzacz przełącza, przewodnik przenosi fokus |
 | CH+ / CH− | odtwarzacz: kanał (1,4–3,3 s czarnego ekranu); przewodnik: strona ok. 6 kanałów | odtwarzacz: kanał z banerem od razu; przewodnik: strona — numery pokazują, gdzie jestem |
 | ▲ / ▼ w odtwarzaczu | głośność | zmiana kanału jak CH±; głośność tylko klawiszami głośności |
@@ -187,6 +188,7 @@ Dziś ta sama rzecz ma 3–5 nazw albo znaków (pełna tabela: `PARTIA3-spojnosc
 - „Pełne ustawienia systemowe OwnTV” (S14) — wejście zablokowały uprawnienia w teście; PIN, rozmiar tekstu i język mogą być tam.
 - Biblioteka filmów i seriali z odcinkami i „następnym odcinkiem” (S18) — poza „Odkrywaj” nie znaleziona; sprawdzono tylko seriale na żywo.
 - Prawdziwy błąd strumienia (S13) — kanał „Niedostępny” zagrał; działanie ↺ „od początku” na żywo (S11).
+- Okno przypomnienia (w S24 nie pokazało się; ekran sprawdzany co 12–20 s, więc krótkiego komunikatu nie da się całkiem wykluczyć), przypomnienie podczas oglądania innego kanału, utrata sieci (S25 — nie przez ADB po Wi-Fi).
 - Skutki testów: w „Wznów” zostały karty „Fakty” (TVN), „Fakty” (TVN 24 BiS) i „Ranking Mazura” — aplikacja nie pozwala ich usunąć (S16). 13 Ulica jest w ulubionych (w S12 przypadkowe OK na przełączniku; stan po teście sprawdzony na liście). Strefa czasowa JMGO: Europe/Warsaw (zmieniona na początku audytu).
 - Wyszarzenia programów spoza okna archiwum — nie znalezione w 4 dniach wstecz (pełne 7 dni nieprzejrzane).
 - Wpisywanie tekstu z adb nie działa w polu Szukaj (literówki sprawdzone strzałkami).
