@@ -10,7 +10,7 @@ Pozostałe pliki:
 
 | Plik | Co zawiera |
 | --- | --- |
-| `WYNIKI.md` | audyt UX na projektorze JMGO: pomiary, 17 rekomendacji, słownik „jedna nazwa”, przyciski pilota, zmiany i luki design systemu |
+| `WYNIKI.md` | audyt UX na projektorze JMGO: pomiary, 18 rekomendacji, co już jest w kodzie (do podłączenia), słownik „jedna nazwa”, przyciski pilota, zmiany i luki design systemu |
 | `PARTIA1A.md`, `PARTIA1B.md`, `PARTIA2.md` | notatki z 20 ścieżek użytkownika (S01–S20) |
 | `PARTIA3-spojnosc.md` | spójność słów i czytelność ze zrzutów (S22–S23) |
 | `PARTIA3-urzadzenie.md` | wydajność (S21) i przypomnienia (S24) — pomiary na projektorze |

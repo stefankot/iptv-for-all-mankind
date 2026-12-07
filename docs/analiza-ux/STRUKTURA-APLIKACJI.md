@@ -246,7 +246,7 @@ Kategorie bierze się z opisu programów w przewodniku, nie z grup na liście do
 
 - „Wyjść z aplikacji?” (Wyjdź / Zostań, domyślnie Zostań).
 - „Zaczyna się Twój program” (Przełącz teraz / Zamknij). Pojawia się, gdy w ostatnich 10 min zaczął się nowy odcinek programu obserwowanego albo oglądanego zwykle o tej porze i widz go nie ogląda.
-- Przypomnienie „Za chwilę: <tytuł> · <kanał> · <godzina>” na 10 s. Aplikacja sprawdza przypomnienia co 30 s i tylko wtedy, gdy jest otwarta, bez powiadomień systemowych. „Przypomnij mi” jest tylko na stronie programu (w menu kanału go nie ma), listy przypomnień nie ma. W teście S24 przypomnienia o programie 17:10 nie zaobserwowano, choć aplikacja była otwarta; po starcie programu przypomnienie samo wygasło. Ekran sprawdzano co 12–20 s, więc 10-sekundowe okno mogło umknąć.
+- Przypomnienie „Za chwilę: <tytuł> · <kanał> · <godzina>” na 10 s, w prawym górnym rogu, bez przycisku; pojawia się od 3 min przed startem do 1 min po starcie, a po wyświetleniu aplikacja kasuje przypomnienie. Aplikacja sprawdza przypomnienia co 30 s i tylko wtedy, gdy jest otwarta, bez powiadomień systemowych. „Przypomnij mi” jest tylko na stronie programu (w menu kanału go nie ma), listy przypomnień nie ma. W teście S24 tester nie zauważył przypomnienia o programie 17:10 (patrzył co 12–20 s), ale przypomnienie zniknęło z listy tak, jak znika po wyświetleniu — okno najpewniej było, tylko za krótko i za małe.
 - „Opcje: <kanał>”:
   - znaczniki „Archiwum N dni” i grupa dostawcy,
   - przełącznik „Dodaj / Usuń kanał z ulubionych”,
@@ -424,7 +424,7 @@ W tym interfejsie nie ma wyboru profilu:
 | Obraz po OK | na żywo pełny ekran 1,9 s, obraz ok. 4 s; archiwum 4,6–5,0 s; część archiwum nie rusza wcale, błąd po 20–25 s (czarny ekran do 35 s). Z listy „Wszystkie” dźwięk po 1,1–1,2 s na 3 z 4 kanałów, raz 3,7 s bez wskaźnika ładowania (S21) |
 | Zmiana kanału CH± | dźwięk po 1,4–3,3 s (S04) i 1,1–1,7 s (S21); sam CH± nie pokazuje nazwy kanału |
 | Płynność przewijania | siatka programu: 1,6% zgubionych klatek, płynnie; lista „Wszystkie”: 30% zgubionych klatek, 90. percentyl 28 ms — odczuwalne szarpanie (S21) |
-| Przypomnienie | ustawione 13 min przed startem — okna nie zaobserwowano (S24) |
+| Przypomnienie | ustawione 13 min przed startem — okna nie zauważono; według kodu 10 s małego napisu ok. 3 min przed startem (S24) |
 | Fokus | natychmiast |
 | Naciśnięcia do celu | wznowienie: 1; kanał po nazwie: ok. 15; „co o 20:00”: 13–15; „wczorajsze Fakty”: 12–60; szukanie „fakty”: 27 + 6 |
 
@@ -638,7 +638,7 @@ Wg `NuvioFork/plan/DECYZJE.md`:
 
 ## 9. Materiały
 
-- **Audyt:** `WYNIKI.md` (17 rekomendacji, słownik „jedna nazwa”, tabela przycisków pilota, luki DS), `PARTIA1A.md`, `PARTIA1B.md`, `PARTIA2.md`, `PARTIA3-spojnosc.md`, `PARTIA3-urzadzenie.md` (wydajność S21, przypomnienia S24), zrzuty 960 px w `shots/`.
+- **Audyt:** `WYNIKI.md` (18 rekomendacji, tabela „co już jest w kodzie”, słownik „jedna nazwa”, tabela przycisków pilota, luki DS), `PARTIA1A.md`, `PARTIA1B.md`, `PARTIA2.md`, `PARTIA3-spojnosc.md`, `PARTIA3-urzadzenie.md` (wydajność S21, przypomnienia S24), zrzuty 960 px w `shots/`.
 - **Design system:** `NIUNIA-DS.md`; źródło DS w `nuvio-tv-interface` (gałąź `interface-rebuild`).
 - **Makiety** (canvas): https://claude.ai/artifact/7jmauaCFuQ5yLMHoCqK8cE.
   - Strona „Stara makieta IPTV (kopia)”: 17 ekranów z czasów forka, np. LiveTV, LiveTVRow, LiveTVFav, LiveTVDiscover, LiveTVOptions, PlayerLiveGroup, LiveTVGuide, LiveTVRegion, LiveTVSearch, PlayerLive, PlayerLiveDelay, PlayerLiveArchive, PlayerLiveError.
