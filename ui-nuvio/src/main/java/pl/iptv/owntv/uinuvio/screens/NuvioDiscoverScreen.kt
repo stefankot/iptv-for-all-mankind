@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -201,10 +202,10 @@ fun NuvioDiscoverScreen(
                 val isMovie = NuvioEpgCategories.isMovie(pr.title, pr.category, pr.description)
                 val isSeries = !isMovie && NuvioEpgCategories.isSeries(pr.title, pr.category, pr.episodeLabel)
                 val cat = NuvioEpgCategories.classifyProgrammeCategory(pr.category, pr.title)
-                    ?: NuvioEpgCategories.classifyChannelName(ch.rawName, ch.categoryName)
-                val country = NuvioCountryDetector.detect(ch.rawName, ch.categoryName)
+                    ?: NuvioEpgCategories.classifyChannelName(ch.name, ch.categoryName)
+                val country = NuvioCountryDetector.detect(ch.name, ch.categoryName)
                 val rating10 = parseRating10(pr.starRating)
-                val epKey = NuvioShowIdentity.episodeKey(pr.title, pr.episodeLabel, pr.startMs)
+                val epKey = NuvioShowIdentity.episodeKey(pr.title, pr.description, pr.episodeLabel)
                 val isWatched = watchByKey["$showKey|$epKey"]?.status == NuvioWatchStatus.WATCHED
                 val cachedCover = coverResolver.cachedCoverOrNull(pr) ?: pr.imageUrl
                 val tile = NuvioTile(
@@ -240,7 +241,7 @@ fun NuvioDiscoverScreen(
                 val pr = matched?.tile?.programme ?: NuvioProgramme(
                     id = r.startMs,
                     sourceId = ch.sourceId,
-                    epgChannelId = ch.epgId.orEmpty(),
+                    epgChannelId = ch.epgChannelId.orEmpty(),
                     startMs = r.startMs,
                     stopMs = r.stopMs,
                     title = r.title,
@@ -261,8 +262,8 @@ fun NuvioDiscoverScreen(
                 )
                 histMap[showKey] = DiscoverItem(
                     tile = tile,
-                    category = matched?.category ?: NuvioEpgCategories.classifyChannelName(ch.rawName, ch.categoryName),
-                    countryCode = NuvioCountryDetector.detect(ch.rawName, ch.categoryName),
+                    category = matched?.category ?: NuvioEpgCategories.classifyChannelName(ch.name, ch.categoryName),
+                    countryCode = NuvioCountryDetector.detect(ch.name, ch.categoryName),
                     isMovie = isMovie,
                     isSeries = isSeries,
                     rating10 = matched?.rating10 ?: parseRating10(pr.starRating),
@@ -279,7 +280,7 @@ fun NuvioDiscoverScreen(
                 val pr = matched?.tile?.programme ?: NuvioProgramme(
                     id = rec.startMs ?: rec.watchedAtMs,
                     sourceId = ch.sourceId,
-                    epgChannelId = ch.epgId.orEmpty(),
+                    epgChannelId = ch.epgChannelId.orEmpty(),
                     startMs = rec.startMs ?: rec.watchedAtMs,
                     stopMs = rec.stopMs ?: (rec.watchedAtMs + 3_600_000L),
                     title = title,
@@ -295,8 +296,8 @@ fun NuvioDiscoverScreen(
                 )
                 histMap[showKey] = DiscoverItem(
                     tile = tile,
-                    category = matched?.category ?: NuvioEpgCategories.classifyChannelName(ch.rawName, ch.categoryName),
-                    countryCode = NuvioCountryDetector.detect(ch.rawName, ch.categoryName),
+                    category = matched?.category ?: NuvioEpgCategories.classifyChannelName(ch.name, ch.categoryName),
+                    countryCode = NuvioCountryDetector.detect(ch.name, ch.categoryName),
                     isMovie = isMovie,
                     isSeries = isSeries,
                     rating10 = matched?.rating10 ?: parseRating10(pr.starRating),

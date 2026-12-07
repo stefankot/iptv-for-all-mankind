@@ -469,9 +469,9 @@ fun NuvioProgrammeDetailScreen(
                             onClick = { stateStore.markEpisodeWatched(showTitle, epKey, !watchedNow) },
                         )
                     }
-                    }
                 }
             }
+        }
 
             // 4. Odcinki (Na zywo + Archiwum) z opcjonalnym filtrem sezonow i danymi TVDB
             if (loadingAirings) {
