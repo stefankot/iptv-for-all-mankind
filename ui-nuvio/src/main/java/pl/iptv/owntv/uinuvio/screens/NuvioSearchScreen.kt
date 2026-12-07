@@ -40,6 +40,8 @@ import pl.iptv.owntv.uinuvio.ds.NuvioColor
 import pl.iptv.owntv.uinuvio.ds.NuvioListRow
 import pl.iptv.owntv.uinuvio.ds.NuvioRowKind
 import pl.iptv.owntv.uinuvio.ds.NuvioRowStatus
+import pl.iptv.owntv.uinuvio.ds.NuvioScreen
+import pl.iptv.owntv.uinuvio.ds.NuvioSearchSkeleton
 import pl.iptv.owntv.uinuvio.ds.NuvioSize
 import pl.iptv.owntv.uinuvio.ds.NuvioSpacing
 import pl.iptv.owntv.uinuvio.ds.NuvioSurface
@@ -166,13 +168,7 @@ fun NuvioSearchScreen(
         )
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(p.bg)
-            .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space24),
-        verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
-    ) {
+    NuvioScreen {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
@@ -266,7 +262,7 @@ fun NuvioSearchScreen(
                 verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
             ) {
                 if (searching) {
-                    NuvioRowStatus(message = stringResource(R.string.nuvio_rail_loading), loading = true)
+                    NuvioSearchSkeleton()
                 } else {
                     LazyColumn(
                         Modifier.fillMaxSize(),

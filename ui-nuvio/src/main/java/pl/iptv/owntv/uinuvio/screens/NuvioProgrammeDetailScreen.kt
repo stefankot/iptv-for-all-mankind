@@ -51,6 +51,7 @@ import pl.iptv.owntv.uinuvio.ds.NuvioMedia
 import pl.iptv.owntv.uinuvio.ds.NuvioMediaCard
 import pl.iptv.owntv.uinuvio.ds.NuvioRadius
 import pl.iptv.owntv.uinuvio.ds.NuvioRowStatus
+import pl.iptv.owntv.uinuvio.ds.NuvioSkeletonBox
 import pl.iptv.owntv.uinuvio.ds.NuvioSize
 import pl.iptv.owntv.uinuvio.ds.NuvioSpacing
 import pl.iptv.owntv.uinuvio.ds.NuvioSurface
@@ -401,7 +402,11 @@ fun NuvioProgrammeDetailScreen(
             // 4. Odcinki (Na zywo + Archiwum) z opcjonalnym filtrem sezonow i danymi TVDB
             if (loadingAirings) {
                 item {
-                    NuvioRowStatus(message = stringResource(R.string.nuvio_rail_loading), loading = true)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12)) {
+                        items(4) {
+                            NuvioSkeletonBox(Modifier.width(NuvioSize.LandscapeW).height(NuvioSize.LandscapeH))
+                        }
+                    }
                 }
             } else if (episodes.isNotEmpty()) {
                 item {

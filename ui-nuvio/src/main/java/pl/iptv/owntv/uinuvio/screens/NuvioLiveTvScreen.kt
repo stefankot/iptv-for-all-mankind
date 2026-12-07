@@ -64,13 +64,22 @@ import pl.iptv.owntv.uinuvio.ds.NuvioButtonKind
 import pl.iptv.owntv.uinuvio.ds.NuvioCardStatus
 import pl.iptv.owntv.uinuvio.ds.NuvioClock
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
+import pl.iptv.owntv.uinuvio.ds.NuvioCollection
+import pl.iptv.owntv.uinuvio.ds.NuvioDivider
+import pl.iptv.owntv.uinuvio.ds.NuvioEpgGridHeader
 import pl.iptv.owntv.uinuvio.ds.NuvioFocusStyle
 import pl.iptv.owntv.uinuvio.ds.NuvioGradient
+import pl.iptv.owntv.uinuvio.ds.NuvioGuideSkeleton
+import pl.iptv.owntv.uinuvio.ds.NuvioHeroPreview
 import pl.iptv.owntv.uinuvio.ds.NuvioIcon
 import pl.iptv.owntv.uinuvio.ds.NuvioMedia
 import pl.iptv.owntv.uinuvio.ds.NuvioMediaCard
+import pl.iptv.owntv.uinuvio.ds.NuvioMoreCard
+import pl.iptv.owntv.uinuvio.ds.NuvioNavTab
+import pl.iptv.owntv.uinuvio.ds.NuvioNavigation
 import pl.iptv.owntv.uinuvio.ds.NuvioRadius
 import pl.iptv.owntv.uinuvio.ds.NuvioRowStatus
+import pl.iptv.owntv.uinuvio.ds.NuvioScreen
 import pl.iptv.owntv.uinuvio.ds.NuvioSize
 import pl.iptv.owntv.uinuvio.ds.NuvioSpacing
 import pl.iptv.owntv.uinuvio.ds.NuvioSurface
@@ -83,9 +92,10 @@ import pl.iptv.owntv.uinuvio.ds.NuvioTone
 import pl.iptv.owntv.uinuvio.ds.nuvioFocusLook
 import pl.iptv.owntv.uinuvio.ds.nuvioOk
 import pl.iptv.owntv.uinuvio.engine.NuvioAiringKind
-import pl.iptv.owntv.uinuvio.engine.NuvioCategory
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
+import pl.iptv.owntv.uinuvio.engine.NuvioEpgCategories
+import pl.iptv.owntv.uinuvio.engine.NuvioEpgCategory
 import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
 import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
@@ -99,6 +109,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
+private const val FILTER_ALL = -1L
 private const val FILTER_FAV = -2L
 private const val FILTER_CONTINUE = -3L
 private const val PAGE_CHANNELS = 80
@@ -163,12 +174,11 @@ fun NuvioLiveTvScreen(
     val recents by stateStore.recents.collectAsStateWithLifecycle()
 
     var sourceIds by remember { mutableStateOf<List<Long>>(emptyList()) }
-    var categories by remember { mutableStateOf<List<NuvioCategory>>(emptyList()) }
+    var epgCategories by remember { mutableStateOf<List<NuvioEpgCategory>>(emptyList()) }
     var pendingFilterId by remember { mutableLongStateOf(stateStore.selectedGuideFilterId) }
     var activeFilterId by remember { mutableLongStateOf(stateStore.selectedGuideFilterId) }
     var dayOffset by remember { mutableIntStateOf(0) }
     var dayPickerOpen by remember { mutableStateOf(false) }
-    var filtersOpen by remember { mutableStateOf(false) }
     var countryOpen by remember { mutableStateOf(false) }
     var optionsChannel by remember { mutableStateOf<NuvioChannel?>(null) }
 
@@ -191,14 +201,12 @@ fun NuvioLiveTvScreen(
     val continueTabFocus = remember { FocusRequester() }
     val favTabFocus = remember { FocusRequester() }
     val dayButtonFocus = remember { FocusRequester() }
-    val filtersButtonFocus = remember { FocusRequester() }
     val countryButtonFocus = remember { FocusRequester() }
     val initialChannelFocus = remember { FocusRequester() }
     val rowGuideRequesters = remember { HashMap<Long, FocusRequester>() }
     val channelCellRequesters = remember { HashMap<Long, FocusRequester>() }
     val railRequesters = remember { HashMap<String, FocusRequester>() }
     var wasDayPickerOpen by remember { mutableStateOf(false) }
-    var wasFiltersOpen by remember { mutableStateOf(false) }
     var wasCountryOpen by remember { mutableStateOf(false) }
     var lastOptionsChannelId by remember { mutableStateOf<Long?>(null) }
     var pendingReturnRailKey by remember { mutableStateOf<String?>(null) }
@@ -227,7 +235,6 @@ fun NuvioLiveTvScreen(
     BackHandler {
         when {
             optionsChannel != null -> optionsChannel = null
-            filtersOpen -> filtersOpen = false
             countryOpen -> countryOpen = false
             dayPickerOpen -> dayPickerOpen = false
             isScrolledAwayFromNow -> {
@@ -283,14 +290,6 @@ fun NuvioLiveTvScreen(
             runCatching { dayButtonFocus.requestFocus() }
         }
     }
-    LaunchedEffect(filtersOpen) {
-        if (filtersOpen) wasFiltersOpen = true
-        else if (wasFiltersOpen) {
-            wasFiltersOpen = false
-            delay(40L)
-            runCatching { filtersButtonFocus.requestFocus() }
-        }
-    }
     LaunchedEffect(countryOpen) {
         if (countryOpen) wasCountryOpen = true
         else if (wasCountryOpen) {
@@ -312,20 +311,28 @@ fun NuvioLiveTvScreen(
         }
     }
 
-    // Startowe dane i kategorie (odświeżane również przy zmianie filtra kraju).
+    // Startowe dane i polskie kategorie z EPG (odswiezane rowniez przy zmianie filtra kraju).
     LaunchedEffect(prefs.preferredCountry, prefs.onlyPreferredCountry) {
         stateStore.ensureLoaded()
         val srcs = repo.activeSources().map { it.id }
         sourceIds = srcs
-        val loadedCats = repo.loadCategories(srcs)
-        categories = loadedCats
-        if (activeFilterId > 0L && loadedCats.none { it.id == activeFilterId }) {
+        val loadedCats = repo.loadAvailableEpgCategories(srcs, System.currentTimeMillis())
+        epgCategories = loadedCats
+        val valid = activeFilterId == FILTER_CONTINUE ||
+            activeFilterId == FILTER_FAV ||
+            activeFilterId == FILTER_ALL ||
+            loadedCats.any { it.filterId == activeFilterId }
+        if (!valid) {
             pendingFilterId = FILTER_CONTINUE
             activeFilterId = FILTER_CONTINUE
         }
     }
 
-    // Dedykowany pasek „Ulubione”: emisje na zywo i nowe nieobejrzane odcinki z archiwum + licznik powiadomien.
+    // Dedykowany pasek „Ulubione”: najpierw Live, potem nowe nieobejrzane z archiwum, dalej wszystkie pozostale ulubione (bez odcinkow na filmach!).
+    val favFollowedBadge = stringResource(R.string.nuvio_fav_followed_label)
+    val favNewBadge = stringResource(R.string.nuvio_status_new)
+    val newEpBadge = stringResource(R.string.nuvio_status_new_ep)
+    val newEditionBadge = stringResource(R.string.nuvio_status_new_edition)
     LaunchedEffect(followedShows, sourceIds, watchRecords, nowMsTick / 300_000L) {
         if (sourceIds.isEmpty() || followedShows.isEmpty()) {
             favRailTiles = emptyList()
@@ -337,14 +344,18 @@ fun NuvioLiveTvScreen(
         val nowMs = System.currentTimeMillis()
         val liveItems = ArrayList<NuvioTile>()
         val archiveItems = ArrayList<NuvioTile>()
-        for (show in followedShows.take(16)) {
+        val fallbackChannel = channels.firstOrNull() ?: repo.loadChannelsWindow(sourceIds, limit = 1).firstOrNull()
+        val firstHitByShow = HashMap<String, Pair<NuvioChannel, NuvioProgramme>>()
+
+        for (show in followedShows.take(24)) {
             val hits = repo.searchProgrammesFts(
                 query = show.title,
                 fromMs = nowMs - 7L * 86_400_000L,
-                toMs = nowMs + 6L * 3_600_000L,
+                toMs = nowMs + 48L * 3_600_000L,
                 limit = 24,
             ).filter { (_, pr) -> NuvioShowIdentity.normalizeTitle(pr.title) == show.showKey }
             if (hits.isEmpty()) continue
+            firstHitByShow[show.showKey] = hits.first()
             val airings = NuvioShowIdentity.dedupeAndOrderAirings(
                 raw = hits,
                 nowMs = nowMs,
@@ -354,6 +365,9 @@ fun NuvioLiveTvScreen(
                 },
             )
             for (airing in airings) {
+                val isMovie = NuvioEpgCategories.isMovie(airing.programme.title, airing.programme.category, airing.programme.description)
+                val safeEp = if (isMovie) null else airing.programme.episodeLabel
+                val isSeries = !isMovie && NuvioEpgCategories.isSeries(airing.programme.title, airing.programme.category, safeEp)
                 when (airing.kind) {
                     NuvioAiringKind.LIVE -> {
                         val cover = coverResolver.cachedCoverOrNull(airing.programme)
@@ -363,8 +377,8 @@ fun NuvioLiveTvScreen(
                                 programme = airing.programme,
                                 mark = NuvioTileMark.LIVE,
                                 progress = airing.programme.progressAt(nowMs),
-                                series = airing.episode != null,
-                                extra = airing.programme.episodeLabel,
+                                series = isSeries,
+                                extra = safeEp,
                                 resolvedImageUrl = cover,
                             ),
                         )
@@ -373,13 +387,18 @@ fun NuvioLiveTvScreen(
                         val epKey = airing.episodeKey.ifEmpty { NuvioShowIdentity.normalizeTitle(airing.programme.title) }
                         if (stateStore.watchStatusFor(airing.programme.title, epKey) != NuvioWatchStatus.WATCHED) {
                             val cover = coverResolver.cachedCoverOrNull(airing.programme)
+                            val cyclic = NuvioEpgCategories.isCyclicNews(airing.programme.title, airing.programme.category)
                             archiveItems.add(
                                 NuvioTile(
                                     channel = airing.channel,
                                     programme = airing.programme,
                                     mark = NuvioTileMark.ARCHIVE,
-                                    series = airing.episode != null,
-                                    extra = airing.programme.episodeLabel ?: "Nowy",
+                                    series = isSeries,
+                                    extra = when {
+                                        safeEp != null -> safeEp
+                                        cyclic -> newEditionBadge
+                                        else -> favNewBadge
+                                    },
                                     resolvedImageUrl = cover,
                                 ),
                             )
@@ -389,9 +408,39 @@ fun NuvioLiveTvScreen(
                 }
             }
         }
-        val combined = (liveItems + archiveItems).distinctBy { it.key }.take(18)
+        val activeCombined = (liveItems + archiveItems).distinctBy { it.key }
+        val activeShowKeys = activeCombined.mapNotNull { it.programme?.let { pr -> NuvioShowIdentity.normalizeTitle(pr.title) } }.toHashSet()
+
+        // Pozostałe ulubione programy (także te bez bieżących emisji Live ani nowych w Archiwum).
+        val restItems = ArrayList<NuvioTile>()
+        for (show in followedShows) {
+            if (show.showKey in activeShowKeys) continue
+            val hit = firstHitByShow[show.showKey]
+            val ch = hit?.first ?: fallbackChannel ?: continue
+            val prog = hit?.second ?: NuvioProgramme(
+                id = 0L,
+                sourceId = ch.sourceId,
+                epgChannelId = ch.epgChannelId ?: "",
+                startMs = nowMs + 3_600_000L,
+                stopMs = nowMs + 7_200_000L,
+                title = show.title,
+            )
+            val cover = coverResolver.cachedCoverOrNull(prog) ?: prog.imageUrl
+            restItems.add(
+                NuvioTile(
+                    channel = ch,
+                    programme = prog,
+                    mark = NuvioTileMark.SOON,
+                    series = false,
+                    extra = favFollowedBadge,
+                    resolvedImageUrl = cover,
+                ),
+            )
+        }
+
+        val combined = (activeCombined + restItems).distinctBy { it.key }.take(28)
         favRailTiles = combined
-        favNewCount = combined.size
+        favNewCount = activeCombined.size
         loadingFav = false
 
         if (combined.isNotEmpty()) {
@@ -401,8 +450,8 @@ fun NuvioLiveTvScreen(
         }
     }
 
-    // Dedykowany pasek „Oglądaj dalej”: historia ogladania programow z opcja wznowienia od zapisanego timestampu.
-    LaunchedEffect(resumes, recents, sourceIds) {
+    // Dedykowany pasek „Ostatnie”: historia ogladania programow z wykrywaniem nowych odcinkow i nowych wydan cyklicznych.
+    LaunchedEffect(resumes, recents, watchRecords, sourceIds) {
         if (sourceIds.isEmpty()) {
             continueRailTiles = emptyList()
             loadingContinue = false
@@ -412,14 +461,61 @@ fun NuvioLiveTvScreen(
         val nowMs = System.currentTimeMillis()
         val seenChannelStart = HashSet<Pair<Long, Long>>()
         val seenChannelTitle = HashSet<Pair<Long, String>>()
+        val seenShowForNewCheck = HashSet<String>()
         val built = ArrayList<NuvioTile>(18)
 
-        fun buildResumeTile(ch: NuvioChannel, pr: NuvioProgramme, resume: pl.iptv.owntv.uinuvio.engine.NuvioResumeEntry?): NuvioTile {
+        suspend fun buildHistoryTile(
+            ch: NuvioChannel,
+            pr: NuvioProgramme,
+            resume: pl.iptv.owntv.uinuvio.engine.NuvioResumeEntry?,
+            watchedAtMs: Long,
+        ): NuvioTile {
             val days = if (ch.catchup) catchupDepth.realDaysFor(ch).coerceAtLeast(1) else 0
             val inCatchup = ch.catchup && pr.startMs >= nowMs - days * 86_400_000L
             val isLive = pr.isLiveAt(nowMs)
             val hasTs = resume != null && resume.positionMs > pr.startMs + 5_000L
             val canResumeTs = hasTs && inCatchup && (pr.isPastAt(nowMs) || isLive)
+
+            // Jeśli użytkownik oglądał starszy odcinek lub wydanie programu informacyjnego/cyklicznego,
+            // sprawdź czy zaczęło się lub pojawiło w archiwum nowsze wydanie/odcinek.
+            val showKey = NuvioShowIdentity.normalizeTitle(pr.title)
+            var upgradedTile: NuvioTile? = null
+            if (!canResumeTs && showKey.isNotEmpty() && seenShowForNewCheck.size < 10 && seenShowForNewCheck.add(showKey)) {
+                val newerHits = repo.searchProgrammesFts(
+                    query = NuvioShowIdentity.showDisplayTitle(pr.title),
+                    fromMs = maxOf(watchedAtMs, pr.stopMs) + 60_000L,
+                    toMs = nowMs + 15 * 60_000L,
+                    limit = 10,
+                ).filter { (hitCh, hitPr) ->
+                    NuvioShowIdentity.normalizeTitle(hitPr.title) == showKey &&
+                        hitPr.startMs > pr.startMs + 60_000L &&
+                        (hitPr.isLiveAt(nowMs) || (hitCh.catchup && hitPr.isPastAt(nowMs)))
+                }
+                val bestNewer = newerHits.firstOrNull { (_, hp) -> hp.isLiveAt(nowMs) }
+                    ?: newerHits.maxByOrNull { (_, hp) -> hp.startMs }
+                if (bestNewer != null) {
+                    val (nCh, nPr) = bestNewer
+                    val epKey = NuvioShowIdentity.episodeKey(nPr.title, nPr.description, nPr.episodeLabel)
+                        .ifEmpty { "${showKey}_${nPr.startMs}" }
+                    if (stateStore.watchStatusFor(nPr.title, epKey) != NuvioWatchStatus.WATCHED) {
+                        val isCyclic = NuvioEpgCategories.isCyclicNews(nPr.title, nPr.category)
+                        val isMovie = NuvioEpgCategories.isMovie(nPr.title, nPr.category, nPr.description)
+                        val nIsLive = nPr.isLiveAt(nowMs)
+                        upgradedTile = NuvioTile(
+                            channel = nCh,
+                            programme = nPr,
+                            mark = if (nIsLive) NuvioTileMark.LIVE else NuvioTileMark.ARCHIVE,
+                            progress = if (nIsLive) nPr.progressAt(nowMs) else null,
+                            series = !isMovie && !isCyclic,
+                            extra = if (isCyclic) newEditionBadge else if (!isMovie) newEpBadge else favNewBadge,
+                            resolvedImageUrl = coverResolver.cachedCoverOrNull(nPr) ?: nPr.imageUrl,
+                        )
+                    }
+                }
+            }
+            if (upgradedTile != null) return upgradedTile
+
+            val isMovie = NuvioEpgCategories.isMovie(pr.title, pr.category, pr.description)
             val mark = when {
                 canResumeTs -> NuvioTileMark.RESUME
                 isLive -> NuvioTileMark.LIVE
@@ -437,6 +533,7 @@ fun NuvioLiveTvScreen(
                 programme = pr,
                 mark = mark,
                 progress = progFraction,
+                series = !isMovie && pr.episodeLabel != null,
                 extra = tsBadge,
                 resolvedImageUrl = coverResolver.cachedCoverOrNull(pr) ?: pr.imageUrl,
             )
@@ -458,7 +555,7 @@ fun NuvioLiveTvScreen(
             val normTitle = NuvioShowIdentity.normalizeTitle(pr.title)
             if (!seenChannelStart.add(ch.id to pr.startMs)) continue
             if (normTitle.isNotEmpty()) seenChannelTitle.add(ch.id to normTitle)
-            built.add(buildResumeTile(ch, pr, res))
+            built.add(buildHistoryTile(ch, pr, res, res.updatedMs))
         }
 
         for (rec in recents.sortedByDescending { it.watchedAtMs }) {
@@ -490,7 +587,7 @@ fun NuvioLiveTvScreen(
             if (!seenChannelStart.add(ch.id to pr.startMs)) continue
             if (normTitle.isNotEmpty() && !seenChannelTitle.add(ch.id to normTitle)) continue
             val matchingResume = resumes.firstOrNull { it.channelId == ch.id && it.startMs == pr.startMs }
-            built.add(buildResumeTile(ch, pr, matchingResume))
+            built.add(buildHistoryTile(ch, pr, matchingResume, rec.watchedAtMs))
         }
 
         continueRailTiles = built
@@ -524,20 +621,26 @@ fun NuvioLiveTvScreen(
             return@LaunchedEffect
         }
         loadingChannels = true
+        val epgCat = NuvioEpgCategory.fromFilterId(activeFilterId)
         val catArg = if (activeFilterId > 0L) activeFilterId else null
         val onlyIds = when (activeFilterId) {
             FILTER_FAV -> favIds.take(160).takeIf { it.isNotEmpty() }
             else -> null
         }
-        val firstBatch = repo.loadChannelsWindow(
-            sourceIds = sourceIds,
-            categoryId = catArg,
-            onlyChannelIds = onlyIds,
-            offset = 0,
-            limit = PAGE_CHANNELS,
-        )
+        val nowLoadMs = System.currentTimeMillis()
+        val firstBatch = if (epgCat != null) {
+            repo.loadChannelsForEpgCategory(sourceIds, epgCat, nowLoadMs, PAGE_CHANNELS)
+        } else {
+            repo.loadChannelsWindow(
+                sourceIds = sourceIds,
+                categoryId = catArg,
+                onlyChannelIds = onlyIds,
+                offset = 0,
+                limit = PAGE_CHANNELS,
+            )
+        }
         channels = firstBatch
-        hasMoreChannels = firstBatch.size == PAGE_CHANNELS && onlyIds == null
+        hasMoreChannels = firstBatch.size == PAGE_CHANNELS && onlyIds == null && epgCat == null
         loadingChannels = false
 
         val ret = stateStore.consumeReturnFocus("GUIDE")
@@ -583,8 +686,8 @@ fun NuvioLiveTvScreen(
             runCatching { tabFr.requestFocus() }
         }
 
-        // Odswiez pasek kafelkow kategorii, gdy aktywna jest konkretna kategoria.
-        if (activeFilterId > 0L) {
+        // Odswiez pasek kafelkow kategorii EPG, gdy aktywna jest konkretna kategoria.
+        if (epgCat != null || activeFilterId == FILTER_ALL) {
             val nowMs = System.currentTimeMillis()
             val sampleForRail = firstBatch.take(18)
             val builtTiles = ArrayList<NuvioTile>(sampleForRail.size)
@@ -593,12 +696,15 @@ fun NuvioLiveTvScreen(
                 val live = progs.firstOrNull { it.isLiveAt(nowMs) }
                 if (live != null) {
                     val cover = coverResolver.cachedCoverOrNull(live)
+                    val isMov = NuvioEpgCategories.isMovie(live.title, live.category, live.description)
                     builtTiles.add(
                         NuvioTile(
                             channel = ch,
                             programme = live,
                             mark = NuvioTileMark.LIVE,
                             progress = live.progressAt(nowMs),
+                            series = !isMov && live.episodeLabel != null,
+                            extra = if (isMov) null else live.episodeLabel,
                             resolvedImageUrl = cover,
                         ),
                     )
@@ -606,10 +712,11 @@ fun NuvioLiveTvScreen(
             }
             categoryRailTiles = builtTiles
             if (builtTiles.isNotEmpty()) {
-                stateStore.saveRailCache(0L, "cat_$activeFilterId", builtTiles)
+                val key = epgCat?.id ?: "all"
+                stateStore.saveRailCache(0L, "cat_$key", builtTiles)
                 coverResolver.resolveAndPrefetchTiles(builtTiles) { snapshotUpdated ->
                     categoryRailTiles = snapshotUpdated
-                    stateStore.saveRailCache(0L, "cat_$activeFilterId", snapshotUpdated)
+                    stateStore.saveRailCache(0L, "cat_$key", snapshotUpdated)
                 }
             }
         }
@@ -716,57 +823,33 @@ fun NuvioLiveTvScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(p.bg)) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space20),
-            verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
-        ) {
-            // 1. Gorny pasek nawigacyjny
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { if (it.hasFocus) gridFocused = false },
-                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val dayLabel = when (dayOffset) {
-                    0 -> stringResource(R.string.nuvio_day_today)
-                    -1 -> stringResource(R.string.nuvio_day_yesterday)
-                    1 -> stringResource(R.string.nuvio_day_tomorrow)
-                    else -> remember(dayOffset) {
-                        val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, dayOffset) }
-                        dayFmt.format(c.time)
-                    }
-                }
-                NuvioButton(label = stringResource(R.string.nuvio_nav_search), icon = "search", kind = NuvioButtonKind.Chip, onClick = {
-                    bridge.stopPreview()
-                    onOpenSearch()
-                })
-                NuvioButton(
-                    label = dayLabel,
-                    icon = "calendar",
-                    kind = NuvioButtonKind.Chip,
-                    selected = dayOffset != 0 || dayPickerOpen,
-                    focusRequester = dayButtonFocus,
-                    onClick = { dayPickerOpen = !dayPickerOpen },
-                )
-                NuvioButton(label = stringResource(R.string.nuvio_nav_discover), icon = "discover", kind = NuvioButtonKind.Chip, onClick = {
-                    bridge.stopPreview()
-                    onOpenDiscover()
-                })
-                NuvioButton(label = stringResource(R.string.nuvio_nav_recents), icon = "history", kind = NuvioButtonKind.Chip, onClick = {
-                    bridge.stopPreview()
-                    onOpenRecents()
-                })
-                NuvioButton(label = stringResource(R.string.nuvio_nav_settings), icon = "settings", kind = NuvioButtonKind.Chip, onClick = {
-                    bridge.stopPreview()
-                    onOpenSettings()
-                })
-                Spacer(Modifier.weight(1f))
-                NuvioClock()
+    NuvioScreen {
+        // 1. Gorny pasek nawigacyjny (4 zakladki Niunia — bez osobnej zakladki „Ostatnie”)
+        val dayLabel = when (dayOffset) {
+            0 -> stringResource(R.string.nuvio_day_today)
+            -1 -> stringResource(R.string.nuvio_day_yesterday)
+            1 -> stringResource(R.string.nuvio_day_tomorrow)
+            else -> remember(dayOffset) {
+                val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, dayOffset) }
+                dayFmt.format(c.time)
             }
+        }
+        NuvioNavigation(
+            activeTab = NuvioNavTab.TODAY,
+            onSearch = { bridge.stopPreview(); onOpenSearch() },
+            onToday = { dayPickerOpen = !dayPickerOpen },
+            onDiscover = { bridge.stopPreview(); onOpenDiscover() },
+            onSettings = { bridge.stopPreview(); onOpenSettings() },
+            dayLabel = dayLabel,
+            daySelected = dayOffset != 0 || dayPickerOpen,
+            onDayClick = { dayPickerOpen = !dayPickerOpen },
+            todayFocusRequester = dayButtonFocus,
+            modifier = Modifier.onFocusChanged { if (it.hasFocus) gridFocused = false },
+        )
+
+        if (loadingChannels && channels.isEmpty()) {
+            NuvioGuideSkeleton()
+        } else {
 
             if (dayPickerOpen) {
                 val dayOffsets = remember(maxCatchupDays) { ((-maxCatchupDays)..MAX_FUTURE_DAYS).toList().reversed() }
@@ -797,183 +880,183 @@ fun NuvioLiveTvScreen(
                 }
             }
 
-            // 2. Dynamiczna gora: gdy fokus jest w przewodniku i wlaczony podglad -> opis po lewej + okno podgladu po prawej;
-            // w przeciwnym razie -> szeroki rzad kafelkow "Teraz" + pasek filtrow pod nim.
+            // 2. Stale pasmo gorne (216 dp -> zero skakania layoutu): podglad Live z podwojnym gradientem albo szyna kafelkow.
             val selCh = selectedChannel
             val showTopPreview = gridFocused && prefs.previewEnabled && selCh != null
-            if (showTopPreview && selCh != null) {
-                val nowMs = nowMsTick
-                val pr = selectedProgramme
-                val isUnavailable = (unavailableUntil[selCh.id] ?: 0L) > nowMs
-                Row(
-                    Modifier.fillMaxWidth().height(216.dp),
-                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space20),
-                    verticalAlignment = Alignment.Top,
-                ) {
+            Box(Modifier.fillMaxWidth().height(NuvioSize.TopBandH)) {
+                if (showTopPreview && selCh != null) {
+                    val nowMs = nowMsTick
+                    val pr = selectedProgramme
+                    val isUnavailable = (unavailableUntil[selCh.id] ?: 0L) > nowMs
+                    val isMoviePr = pr != null && NuvioEpgCategories.isMovie(pr.title, pr.category, pr.description)
+                    val (statusText, statusKind) = when {
+                        pr?.isLiveAt(nowMs) == true -> stringResource(R.string.nuvio_status_live) to NuvioTagKind.Live
+                        pr != null && pr.isPastAt(nowMs) && selCh.catchup -> stringResource(R.string.nuvio_status_archive) to NuvioTagKind.Archive
+                        pr != null && !isMoviePr && !pr.episodeLabel.isNullOrBlank() -> pr.episodeLabel to NuvioTagKind.Badge
+                        else -> null to NuvioTagKind.Chip
+                    }
+                    val timeMeta = listOfNotNull(
+                        pr?.let { "${timeFmt.format(Date(it.startMs))}–${timeFmt.format(Date(it.stopMs))}" },
+                        if (!isMoviePr) pr?.episodeLabel else null,
+                        pr?.category ?: selCh.categoryName,
+                    ).joinToString(" · ")
+                    NuvioHeroPreview(
+                        title = pr?.title ?: selCh.displayName,
+                        channelName = selCh.displayName,
+                        channelLogoUrl = selCh.logoUrl,
+                        statusTag = statusText,
+                        statusKind = statusKind,
+                        timeSpan = timeMeta.ifBlank { null },
+                        description = pr?.description?.takeIf { it.isNotBlank() },
+                        previewContent = {
+                            NuvioLivePreviewBox(
+                                channel = selCh,
+                                programme = pr,
+                                previewEnabled = prefs.previewEnabled,
+                                reducedMotion = prefs.reducedMotion,
+                                activePreviewChannelId = snap.previewChannelId,
+                                isUnavailable = isUnavailable,
+                                bridge = bridge,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        },
+                    )
+                } else {
+                    val shownRailTiles = when (activeFilterId) {
+                        FILTER_CONTINUE -> continueRailTiles
+                        FILTER_FAV -> favRailTiles
+                        else -> categoryRailTiles
+                    }
+                    val railLoading = when (activeFilterId) {
+                        FILTER_CONTINUE -> loadingContinue
+                        FILTER_FAV -> loadingFav
+                        else -> loadingChannels
+                    }
+                    val railTitle = when (activeFilterId) {
+                        FILTER_CONTINUE -> stringResource(R.string.nuvio_filter_continue)
+                        FILTER_FAV -> stringResource(R.string.nuvio_rail_fav_title)
+                        FILTER_ALL -> stringResource(R.string.nuvio_discover_live)
+                        else -> NuvioEpgCategory.fromFilterId(activeFilterId)?.labelPl
+                            ?: stringResource(R.string.nuvio_discover_live)
+                    }
+                    val railEmptyMsg = when (activeFilterId) {
+                        FILTER_CONTINUE -> stringResource(R.string.nuvio_rail_continue_empty)
+                        FILTER_FAV -> stringResource(R.string.nuvio_rail_fav_empty)
+                        else -> stringResource(R.string.nuvio_rail_no_guide)
+                    }
+                    val showMoreHistoryCard = activeFilterId == FILTER_CONTINUE && !railLoading
+                    val historyMoreLabel = stringResource(R.string.nuvio_more_history)
+                    val historyMoreSub = stringResource(R.string.nuvio_more_history_sub)
                     Column(
-                        Modifier.weight(1f).padding(top = NuvioSpacing.Space8),
+                        Modifier
+                            .fillMaxSize()
+                            .onFocusChanged { if (it.hasFocus) gridFocused = false },
                         verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
                     ) {
-                        NuvioText(
-                            text = pr?.title ?: selCh.displayName,
-                            variant = NuvioTextVariant.TitleScreen,
-                            lines = 1,
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            when {
-                                pr?.isLiveAt(nowMs) == true -> NuvioTag(stringResource(R.string.nuvio_status_live), NuvioTagKind.Live)
-                                pr != null && pr.isPastAt(nowMs) && selCh.catchup -> NuvioTag(stringResource(R.string.nuvio_status_archive), NuvioTagKind.Archive)
-                            }
-                            if (pr?.episodeLabel != null) {
-                                NuvioTag(pr.episodeLabel, NuvioTagKind.Badge)
-                            }
-                            val metaLine = listOfNotNull(
-                                pr?.let { "${timeFmt.format(Date(it.startMs))}–${timeFmt.format(Date(it.stopMs))}" },
-                                selCh.displayName,
-                                pr?.category ?: selCh.categoryName,
-                            ).joinToString(" · ")
-                            NuvioText(metaLine, variant = NuvioTextVariant.LabelSmall, tone = NuvioTone.Secondary, lines = 1)
-                        }
-                        val synopsis = pr?.description?.takeIf { it.isNotBlank() }
-                        if (synopsis != null) {
-                            NuvioText(
-                                text = synopsis,
-                                variant = NuvioTextVariant.BodySmall,
-                                tone = NuvioTone.Secondary,
-                                lines = 3,
+                        if (shownRailTiles.isEmpty() && !showMoreHistoryCard) {
+                            NuvioText(railTitle, variant = NuvioTextVariant.TitleShelf, lines = 1)
+                            NuvioRowStatus(
+                                message = if (railLoading) stringResource(R.string.nuvio_rail_loading) else railEmptyMsg,
+                                loading = railLoading,
                             )
-                        }
-                    }
-
-                    NuvioLivePreviewBox(
-                        channel = selCh,
-                        programme = pr,
-                        previewEnabled = prefs.previewEnabled,
-                        reducedMotion = prefs.reducedMotion,
-                        activePreviewChannelId = snap.previewChannelId,
-                        isUnavailable = isUnavailable,
-                        bridge = bridge,
-                        modifier = Modifier.width(384.dp).height(216.dp),
-                    )
-                }
-            } else {
-                val shownRailTiles = when (activeFilterId) {
-                    FILTER_CONTINUE -> continueRailTiles
-                    FILTER_FAV -> favRailTiles
-                    else -> categoryRailTiles
-                }
-                val railLoading = when (activeFilterId) {
-                    FILTER_CONTINUE -> loadingContinue
-                    FILTER_FAV -> loadingFav
-                    else -> loadingChannels
-                }
-                val railTitle = when (activeFilterId) {
-                    FILTER_CONTINUE -> stringResource(R.string.nuvio_filter_continue)
-                    FILTER_FAV -> stringResource(R.string.nuvio_rail_fav_title)
-                    else -> categories.firstOrNull { it.id == activeFilterId }?.name
-                        ?: stringResource(R.string.nuvio_discover_live)
-                }
-                val railEmptyMsg = when (activeFilterId) {
-                    FILTER_CONTINUE -> stringResource(R.string.nuvio_rail_continue_empty)
-                    FILTER_FAV -> stringResource(R.string.nuvio_rail_fav_empty)
-                    else -> stringResource(R.string.nuvio_rail_no_guide)
-                }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { if (it.hasFocus) gridFocused = false },
-                    verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                ) {
-                    NuvioText(railTitle, variant = NuvioTextVariant.TitleShelf, lines = 1)
-                    if (shownRailTiles.isEmpty()) {
-                        NuvioRowStatus(
-                            message = if (railLoading) stringResource(R.string.nuvio_rail_loading) else railEmptyMsg,
-                            loading = railLoading,
-                        )
-                    } else {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12)) {
-                            itemsIndexed(shownRailTiles, key = { idx, it -> "${activeFilterId}_${it.key}_$idx" }) { _, tile ->
-                                val tileReq = remember(tile.key) {
-                                    railRequesters.getOrPut(tile.key) { FocusRequester() }
-                                }
-                                val cardStatus = when (tile.mark) {
-                                    NuvioTileMark.LIVE -> NuvioCardStatus.Live
-                                    NuvioTileMark.ARCHIVE, NuvioTileMark.RESUME -> NuvioCardStatus.Archive
-                                    else -> null
-                                }
-                                val badgeText = when {
-                                    tile.mark == NuvioTileMark.RESUME && !tile.extra.isNullOrBlank() ->
-                                        stringResource(R.string.nuvio_resume_at, tile.extra)
-                                    else -> tile.extra
-                                }
-                                val isBadgeStrong = tile.mark == NuvioTileMark.RESUME ||
-                                    (activeFilterId == FILTER_FAV && tile.mark == NuvioTileMark.ARCHIVE)
-                                NuvioMediaCard(
-                                    image = tile.resolvedImageUrl ?: tile.programme?.imageUrl,
-                                    title = tile.programme?.title ?: tile.channel.displayName,
-                                    subtitle = tile.channel.displayName,
-                                    width = NuvioSize.LandscapeW,
-                                    height = NuvioSize.LandscapeH,
-                                    status = cardStatus,
-                                    badge = badgeText,
-                                    badgeStrong = isBadgeStrong,
-                                    progress = tile.progress,
-                                    logoUrl = tile.channel.logoUrl,
-                                    channelFallbackLabel = tile.channel.displayName,
-                                    focusRequester = tileReq,
-                                    onClick = {
-                                        bridge.stopPreview()
-                                        val nowClick = System.currentTimeMillis()
-                                        val prog = tile.programme
-                                        stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog?.startMs ?: 0L, fromRail = true)
-                                        when {
-                                            prog == null -> onPlayLive(tile.channel, channels)
-                                            activeFilterId == FILTER_CONTINUE -> {
-                                                val res = stateStore.resumeFor(tile.channel.id, prog.startMs)
-                                                val days = if (tile.channel.catchup) catchupDepth.realDaysFor(tile.channel).coerceAtLeast(1) else 0
-                                                val inCatchup = tile.channel.catchup && prog.startMs >= nowClick - days * 86_400_000L
-                                                if (res != null && res.positionMs > prog.startMs + 5_000L && inCatchup &&
-                                                    (prog.isPastAt(nowClick) || prog.isLiveAt(nowClick))
-                                                ) {
-                                                    val off = (res.positionMs - prog.startMs - 5_000L).coerceAtLeast(0L)
-                                                    onPlayArchive(tile.channel, prog, off)
-                                                } else if (prog.isLiveAt(nowClick)) {
-                                                    onPlayLive(tile.channel, channels)
-                                                } else if (prog.isPastAt(nowClick) && tile.channel.catchup) {
-                                                    onPlayArchive(tile.channel, prog, 0L)
-                                                } else {
-                                                    onOpenProgramme(tile.channel, prog)
-                                                }
-                                            }
-                                            activeFilterId == FILTER_FAV -> {
-                                                if (tile.mark == NuvioTileMark.LIVE) onPlayLive(tile.channel, channels)
-                                                else if (tile.channel.catchup) onPlayArchive(tile.channel, prog, 0L)
-                                                else onOpenProgramme(tile.channel, prog)
-                                            }
-                                            else -> onPlayLive(tile.channel, channels)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        val prog = tile.programme
-                                        if (prog != null) {
+                        } else {
+                            NuvioCollection(title = railTitle) {
+                                itemsIndexed(shownRailTiles, key = { idx, it -> "${activeFilterId}_${it.key}_$idx" }) { _, tile ->
+                                    val tileReq = remember(tile.key) {
+                                        railRequesters.getOrPut(tile.key) { FocusRequester() }
+                                    }
+                                    val cardStatus = when (tile.mark) {
+                                        NuvioTileMark.LIVE -> NuvioCardStatus.Live
+                                        NuvioTileMark.ARCHIVE, NuvioTileMark.RESUME -> NuvioCardStatus.Archive
+                                        else -> null
+                                    }
+                                    val badgeText = when {
+                                        tile.mark == NuvioTileMark.RESUME && !tile.extra.isNullOrBlank() ->
+                                            stringResource(R.string.nuvio_resume_at, tile.extra)
+                                        else -> tile.extra
+                                    }
+                                    val isBadgeStrong = tile.mark == NuvioTileMark.RESUME ||
+                                        (activeFilterId == FILTER_FAV && tile.mark == NuvioTileMark.ARCHIVE) ||
+                                        tile.extra == newEpBadge ||
+                                        tile.extra == newEditionBadge
+                                    NuvioMediaCard(
+                                        image = tile.resolvedImageUrl ?: tile.programme?.imageUrl,
+                                        title = tile.programme?.title ?: tile.channel.displayName,
+                                        subtitle = tile.channel.displayName,
+                                        width = NuvioSize.LandscapeW,
+                                        height = NuvioSize.LandscapeH,
+                                        status = cardStatus,
+                                        badge = badgeText,
+                                        badgeStrong = isBadgeStrong,
+                                        progress = tile.progress,
+                                        series = tile.series,
+                                        logoUrl = tile.channel.logoUrl,
+                                        channelFallbackLabel = tile.channel.displayName,
+                                        focusRequester = tileReq,
+                                        onClick = {
                                             bridge.stopPreview()
-                                            stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog.startMs, fromRail = true)
-                                            onOpenProgramme(tile.channel, prog)
-                                        } else {
-                                            optionsChannel = tile.channel
-                                        }
-                                    },
-                                )
+                                            val nowClick = System.currentTimeMillis()
+                                            val prog = tile.programme
+                                            stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog?.startMs ?: 0L, fromRail = true)
+                                            when {
+                                                prog == null -> onPlayLive(tile.channel, channels)
+                                                activeFilterId == FILTER_CONTINUE -> {
+                                                    val res = stateStore.resumeFor(tile.channel.id, prog.startMs)
+                                                    val days = if (tile.channel.catchup) catchupDepth.realDaysFor(tile.channel).coerceAtLeast(1) else 0
+                                                    val inCatchup = tile.channel.catchup && prog.startMs >= nowClick - days * 86_400_000L
+                                                    if (res != null && res.positionMs > prog.startMs + 5_000L && inCatchup &&
+                                                        (prog.isPastAt(nowClick) || prog.isLiveAt(nowClick))
+                                                    ) {
+                                                        val off = (res.positionMs - prog.startMs - 5_000L).coerceAtLeast(0L)
+                                                        onPlayArchive(tile.channel, prog, off)
+                                                    } else if (prog.isLiveAt(nowClick)) {
+                                                        onPlayLive(tile.channel, channels)
+                                                    } else if (prog.isPastAt(nowClick) && tile.channel.catchup) {
+                                                        onPlayArchive(tile.channel, prog, 0L)
+                                                    } else {
+                                                        onOpenProgramme(tile.channel, prog)
+                                                    }
+                                                }
+                                                activeFilterId == FILTER_FAV -> {
+                                                    if (tile.mark == NuvioTileMark.LIVE) onPlayLive(tile.channel, channels)
+                                                    else if (tile.mark == NuvioTileMark.ARCHIVE && tile.channel.catchup) onPlayArchive(tile.channel, prog, 0L)
+                                                    else onOpenProgramme(tile.channel, prog)
+                                                }
+                                                else -> onPlayLive(tile.channel, channels)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            val prog = tile.programme
+                                            if (prog != null) {
+                                                bridge.stopPreview()
+                                                stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog.startMs, fromRail = true)
+                                                onOpenProgramme(tile.channel, prog)
+                                            } else {
+                                                optionsChannel = tile.channel
+                                            }
+                                        },
+                                    )
+                                }
+                                if (showMoreHistoryCard) {
+                                    item(key = "more_history_card") {
+                                        NuvioMoreCard(
+                                            label = historyMoreLabel,
+                                            subtitle = historyMoreSub,
+                                            icon = "history",
+                                            onClick = {
+                                                bridge.stopPreview()
+                                                onOpenRecents()
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Pasek filtrow kategorii (bez „Wszystkie”): 1. Oglądaj dalej, 2. Ulubione (+ kropka z liczbą), potem kategorie + Filtry + Kraj
+            // Pasek filtrow: Ostatnie (dlugie OK -> Historia), Ulubione, Wszystkie, kategorie z EPG (bez Filtrów grup!), Kraj
             LazyRow(
                 modifier = Modifier.onFocusChanged { if (it.hasFocus) gridFocused = false },
                 horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
@@ -986,6 +1069,10 @@ fun NuvioLiveTvScreen(
                         selected = activeFilterId == FILTER_CONTINUE,
                         focusRequester = continueTabFocus,
                         onClick = { pendingFilterId = FILTER_CONTINUE; activeFilterId = FILTER_CONTINUE },
+                        onLongClick = {
+                            bridge.stopPreview()
+                            onOpenRecents()
+                        },
                         onFocus = { if (it) pendingFilterId = FILTER_CONTINUE },
                     )
                 }
@@ -1000,26 +1087,32 @@ fun NuvioLiveTvScreen(
                         onFocus = { if (it) pendingFilterId = FILTER_FAV },
                     )
                 }
-                items(categories.take(25), key = { it.id }) { cat ->
-                    if (cat.id !in disabledCats) {
-                        NuvioButton(
-                            label = cat.name,
-                            kind = NuvioButtonKind.Chip,
-                            selected = activeFilterId == cat.id,
-                            onClick = { pendingFilterId = cat.id; activeFilterId = cat.id },
-                            onFocus = { if (it) pendingFilterId = cat.id },
+                item {
+                    NuvioButton(
+                        label = stringResource(R.string.nuvio_filter_all),
+                        kind = NuvioButtonKind.Chip,
+                        selected = activeFilterId == FILTER_ALL,
+                        onClick = { pendingFilterId = FILTER_ALL; activeFilterId = FILTER_ALL },
+                        onFocus = { if (it) pendingFilterId = FILTER_ALL },
+                    )
+                }
+                if (epgCategories.isNotEmpty()) {
+                    item {
+                        NuvioDivider(
+                            Modifier
+                                .height(20.dp)
+                                .width(NuvioSize.Stroke1)
+                                .align(Alignment.CenterVertically),
                         )
                     }
                 }
-                item {
-                    val hiddenCatCount = disabledCats.size
+                items(epgCategories, key = { it.id }) { cat ->
                     NuvioButton(
-                        label = if (hiddenCatCount > 0) stringResource(R.string.nuvio_filter_groups_count, hiddenCatCount)
-                        else stringResource(R.string.nuvio_filter_groups),
-                        icon = "filter",
+                        label = cat.labelPl,
                         kind = NuvioButtonKind.Chip,
-                        focusRequester = filtersButtonFocus,
-                        onClick = { filtersOpen = true },
+                        selected = activeFilterId == cat.filterId,
+                        onClick = { pendingFilterId = cat.filterId; activeFilterId = cat.filterId },
+                        onFocus = { if (it) pendingFilterId = cat.filterId },
                     )
                 }
                 item {
@@ -1054,12 +1147,14 @@ fun NuvioLiveTvScreen(
                 val fadeLeftBrush = remember(p.bg) { NuvioGradient.epgFadeLeft(p.bg) }
                 val fadeRightBrush = remember(p.bg) { NuvioGradient.epgFadeRight(p.bg) }
 
-                EpgRuler(
+                NuvioEpgGridHeader(
                     winStartMs = winStartMs,
                     spanMinutes = EPG_WINDOW_MINUTES,
+                    stepMinutes = EPG_STEP_MINUTES,
                     nowMs = nowMs,
                     timeFmt = timeFmt,
                     dayFmt = dayFmt,
+                    snapHalfHour = ::snapHalfHour,
                 )
 
                 LazyColumn(
@@ -1178,8 +1273,10 @@ fun NuvioLiveTvScreen(
                 }
             }
         }
+    }
 
-        // Panele nalozone na przewodnik
+    // Panele nalozone na przewodnik (organizm NuvioScreen / NuvioOverlay)
+    Box(Modifier.fillMaxSize()) {
         optionsChannel?.let { ch ->
             NuvioChannelOptionsPanel(
                 channel = ch,
@@ -1200,15 +1297,6 @@ fun NuvioLiveTvScreen(
                     onPlayArchive(ch, prog, 0L)
                 },
                 onDismiss = { optionsChannel = null },
-            )
-        }
-        if (filtersOpen) {
-            NuvioChannelFiltersPanel(
-                categories = categories,
-                disabledIds = disabledCats,
-                onToggleCategory = { stateStore.toggleDisabledCategory(it) },
-                onReset = { stateStore.resetDisabledCategories() },
-                onDismiss = { filtersOpen = false },
             )
         }
         if (countryOpen) {
@@ -1615,7 +1703,11 @@ private fun EpgProgramCellView(
                         size = NuvioSize.Icon16,
                         tint = if (focused) p.onFocus else p.delay,
                     )
-                } else if (programme?.episodeLabel != null && !programme.isPastAt(nowMs) && width > 130.dp) {
+                } else if (programme?.episodeLabel != null &&
+                    !NuvioEpgCategories.isMovie(programme.title, programme.category, programme.description) &&
+                    !programme.isPastAt(nowMs) &&
+                    width > 130.dp
+                ) {
                     NuvioText(
                         text = programme.episodeLabel,
                         variant = NuvioTextVariant.CaptionRegular,

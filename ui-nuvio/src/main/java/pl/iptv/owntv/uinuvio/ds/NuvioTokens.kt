@@ -64,6 +64,10 @@ data class NuvioPalette(
     val stack2: Color,
     val error: Color,
     val errorContainer: Color,
+    val rating1: Color,
+    val rating2: Color,
+    val rating3: Color,
+    val rating4: Color,
     val highContrast: Boolean,
 )
 
@@ -106,6 +110,10 @@ object NuvioPalettes {
         stack2 = Color(0x33000000),
         error = Color(0xFFFF7B80),
         errorContainer = Color(0xFF5A2A2C),
+        rating1 = Color(0xFFF5473C),
+        rating2 = Color(0xFFFF8A1F),
+        rating3 = Color(0xFFF5C518),
+        rating4 = Color(0xFF3FD070),
         highContrast = false,
     )
 
@@ -178,6 +186,9 @@ object NuvioSize {
     val LandscapeH = 114.dp
     val ChannelW = 240.dp
     val ChannelH = 135.dp
+    val ResultW = 280.dp
+    val ResultH = 80.dp
+    val TopBandH = 216.dp
     val NextW = 160.dp
     val NextH = 90.dp
     val DayW = 56.dp
@@ -334,6 +345,15 @@ object NuvioGradient {
     fun epgFadeRight(bg: Color): Brush = Brush.horizontalGradient(
         0.0f to bg.copy(alpha = 0f),
         0.6f to bg,
+    )
+    fun previewFadeLeft(bg: Color): Brush = Brush.horizontalGradient(
+        0.0f to bg,
+        0.45f to Color.Transparent,
+    )
+    fun previewFadeBottom(bg: Color): Brush = Brush.verticalGradient(
+        0.55f to Color.Transparent,
+        0.92f to bg,
+        1.0f to bg,
     )
     private val tilePalettes = listOf(
         Color(0xFF3A4A66) to Color(0xFF1C2333),

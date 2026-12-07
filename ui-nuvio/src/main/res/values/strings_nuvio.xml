@@ -13,7 +13,7 @@
 
     <string name="nuvio_filter_all">Wszystkie</string>
     <string name="nuvio_filter_fav">Ulubione</string>
-    <string name="nuvio_filter_continue">Oglądaj dalej</string>
+    <string name="nuvio_filter_continue">Ostatnie</string>
     <string name="nuvio_filter_groups">Filtry grup</string>
     <string name="nuvio_filter_groups_count">Filtry (%1$d)</string>
 
@@ -23,6 +23,21 @@
     <string name="nuvio_status_soon">Wkrótce</string>
     <string name="nuvio_status_new">Nowy</string>
     <string name="nuvio_status_new_ep">Nowy odcinek</string>
+    <string name="nuvio_status_new_edition">Nowe wydanie</string>
+    <string name="nuvio_more_history">Pełna historia</string>
+    <string name="nuvio_more_history_sub">Wszystkie obejrzane</string>
+    <string name="nuvio_exit_title">Wyjść z aplikacji?</string>
+    <string name="nuvio_exit_body">Naciśnij Wyjdź, aby zamknąć aplikację, lub Wstecz, aby zostać.</string>
+    <string name="nuvio_exit_confirm">Wyjdź</string>
+    <string name="nuvio_exit_cancel">Zostań</string>
+    <string name="nuvio_fav_followed_label">Obserwowany</string>
+    <string name="nuvio_discover_watched">Obejrzane</string>
+    <string name="nuvio_habit_dialog_title">Zaczyna się Twój program</string>
+    <string name="nuvio_habit_dialog_switch">Przełącz teraz</string>
+    <string name="nuvio_habit_dialog_dismiss">Zamknij</string>
+    <string name="nuvio_country_channels_count">%1$d kan.</string>
+    <string name="nuvio_country_more">Pokaż wszystkie kraje świata (%1$d)</string>
+    <string name="nuvio_country_recent">Ostatnio wybrane</string>
     <string name="nuvio_status_resume">Wznów</string>
     <string name="nuvio_status_unavailable">Niedostępny</string>
     <string name="nuvio_status_still_live">nadal na żywo</string>

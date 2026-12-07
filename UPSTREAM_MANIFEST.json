@@ -77,6 +77,13 @@
       "license": "Apache-2.0"
     },
     {
+      "name": "NuvioFork-Niunia-Kicia",
+      "repo": "https://github.com/ahXN00/NuvioTV / lokalny NuvioFork",
+      "commit_or_ref": "NuvioFork HEAD (skin/niunia + skin/kicia)",
+      "mechanism": "ForgeCategoryRules (EPG category taxonomy), NiuniaRatings (OKLab score pill interpolation), NiuniaOrganisms layout architecture",
+      "license": "GPL-3.0"
+    },
+    {
       "name": "nuvio-ke",
       "repo": "https://github.com/Arshad-Kamal/Nuvio-KE-channels / _audyt-forkow/nuvio-ke",
       "commit_or_ref": "29c70d5653b8fbe3a2b8464686bf3f99c57d149d",

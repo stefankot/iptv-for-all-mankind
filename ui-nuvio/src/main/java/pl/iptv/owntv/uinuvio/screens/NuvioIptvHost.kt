@@ -1,6 +1,7 @@
 package pl.iptv.owntv.uinuvio.screens
 
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupUrls
 import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
 import pl.iptv.owntv.uinuvio.catchup.NuvioLiveRace
 import pl.iptv.owntv.uinuvio.catchup.NuvioProgrammeMetaResolver
+import pl.iptv.owntv.uinuvio.ds.NuvioDialogOverlay
 import pl.iptv.owntv.uinuvio.ds.NuvioIcon
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
 import pl.iptv.owntv.uinuvio.ds.NuvioRadius
@@ -65,7 +67,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class NuvioDest { GUIDE, DISCOVER, SEARCH, RECENTS, SETTINGS, PLAYER, PROGRAMME }
+private enum class NuvioDest { GUIDE, DISCOVER, SEARCH, SETTINGS, PLAYER, PROGRAMME }
 
 @Composable
 fun NuvioIptvHost(
@@ -99,9 +101,11 @@ fun NuvioIptvHost(
 
     var dest by remember {
         mutableStateOf(
-            if (prefs.startOn == NuvioStartDestination.RECENTS) NuvioDest.RECENTS else NuvioDest.GUIDE,
+            if (prefs.startOn == NuvioStartDestination.RECENTS) NuvioDest.DISCOVER else NuvioDest.GUIDE,
         )
     }
+    var discoverInitialWatchedOnly by remember { mutableStateOf(prefs.startOn == NuvioStartDestination.RECENTS) }
+    var showExitPrompt by remember { mutableStateOf(false) }
     var searchSeedQuery by remember { mutableStateOf("") }
     var activeChannel by remember { mutableStateOf<NuvioChannel?>(null) }
     var activeChannelList by remember { mutableStateOf<List<NuvioChannel>>(emptyList()) }
@@ -309,6 +313,7 @@ fun NuvioIptvHost(
                                 cancelLaunchJobs()
                                 bridge.stopPreview()
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
+                                discoverInitialWatchedOnly = false
                                 dest = NuvioDest.DISCOVER
                             }
                             "SEARCH" -> {
@@ -322,7 +327,8 @@ fun NuvioIptvHost(
                                 cancelLaunchJobs()
                                 bridge.stopPreview()
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
-                                dest = NuvioDest.RECENTS
+                                discoverInitialWatchedOnly = true
+                                dest = NuvioDest.DISCOVER
                             }
                             "SETTINGS" -> {
                                 cancelLaunchJobs()
@@ -391,6 +397,13 @@ fun NuvioIptvHost(
     }
 
     NuvioTheme(highContrast = prefs.highContrast) {
+        BackHandler(enabled = dest == NuvioDest.GUIDE || showExitPrompt) {
+            if (showExitPrompt) {
+                showExitPrompt = false
+            } else {
+                showExitPrompt = true
+            }
+        }
         Box(modifier.fillMaxSize()) {
             when (dest) {
                 NuvioDest.GUIDE -> NuvioLiveTvScreen(
@@ -400,9 +413,9 @@ fun NuvioIptvHost(
                     catchupDepth = catchupDepth,
                     coverResolver = coverResolver,
                     onFirstContentReady = ::markDrawnOnce,
-                    onOpenDiscover = { dest = NuvioDest.DISCOVER },
+                    onOpenDiscover = { discoverInitialWatchedOnly = false; dest = NuvioDest.DISCOVER },
                     onOpenSearch = { searchSeedQuery = ""; dest = NuvioDest.SEARCH },
-                    onOpenRecents = { dest = NuvioDest.RECENTS },
+                    onOpenRecents = { discoverInitialWatchedOnly = true; dest = NuvioDest.DISCOVER },
                     onOpenSettings = { dest = NuvioDest.SETTINGS },
                     onOpenSources = {
                         bridge.stopPreview()
@@ -411,17 +424,20 @@ fun NuvioIptvHost(
                     onOpenProgramme = { ch, prog -> openProgramme(ch, prog, NuvioDest.GUIDE) },
                     onPlayLive = { ch, list -> launchLive(ch, list) },
                     onPlayArchive = { ch, prog, offset -> launchArchive(ch, prog, offset) },
-                    onBack = onExitApp,
+                    onBack = { showExitPrompt = true },
                 )
                 NuvioDest.DISCOVER -> NuvioDiscoverScreen(
                     repo = repo,
                     stateStore = stateStore,
                     coverResolver = coverResolver,
                     favoriteIds = favIds,
-                    onBack = { dest = NuvioDest.GUIDE },
+                    initialWatchedOnly = discoverInitialWatchedOnly,
+                    onBack = {
+                        markDrawnOnce()
+                        dest = NuvioDest.GUIDE
+                    },
                     onOpenGuide = { dest = NuvioDest.GUIDE },
                     onOpenSearch = { searchSeedQuery = ""; dest = NuvioDest.SEARCH },
-                    onOpenRecents = { dest = NuvioDest.RECENTS },
                     onOpenSettings = { dest = NuvioDest.SETTINGS },
                     onPlayLive = { launchLive(it) },
                     onPlayArchive = { ch, prog, off -> launchArchive(ch, prog, off) },
@@ -435,21 +451,6 @@ fun NuvioIptvHost(
                     onPlayLive = { launchLive(it) },
                     onPlayArchive = { ch, prog -> launchArchive(ch, prog, 0L) },
                     onOpenProgramme = { ch, prog -> openProgramme(ch, prog, NuvioDest.SEARCH) },
-                )
-                NuvioDest.RECENTS -> NuvioRecentsScreen(
-                    repo = repo,
-                    stateStore = stateStore,
-                    onBack = {
-                        markDrawnOnce()
-                        dest = NuvioDest.GUIDE
-                    },
-                    onOpenGuide = { dest = NuvioDest.GUIDE },
-                    onOpenDiscover = { dest = NuvioDest.DISCOVER },
-                    onOpenSearch = { searchSeedQuery = ""; dest = NuvioDest.SEARCH },
-                    onOpenSettings = { dest = NuvioDest.SETTINGS },
-                    onPlayLive = { launchLive(it) },
-                    onPlayArchive = { ch, prog, off -> launchArchive(ch, prog, off) },
-                    onOpenProgramme = { ch, prog -> openProgramme(ch, prog, NuvioDest.RECENTS) },
                 )
                 NuvioDest.SETTINGS -> NuvioSettingsScreen(
                     stateStore = stateStore,
@@ -523,8 +524,23 @@ fun NuvioIptvHost(
                     }
                 }
             }
-            if (dest == NuvioDest.RECENTS && !drawnReported) {
+            if (dest == NuvioDest.DISCOVER && !drawnReported) {
                 LaunchedEffect(Unit) { markDrawnOnce() }
+            }
+            if (showExitPrompt) {
+                NuvioDialogOverlay(
+                    title = stringResource(R.string.nuvio_exit_title),
+                    body = stringResource(R.string.nuvio_exit_body),
+                    onDismiss = { showExitPrompt = false },
+                    primaryLabel = stringResource(R.string.nuvio_exit_confirm),
+                    onPrimary = {
+                        showExitPrompt = false
+                        onExitApp()
+                    },
+                    secondaryLabel = stringResource(R.string.nuvio_exit_cancel),
+                    onSecondary = { showExitPrompt = false },
+                    primaryFocusOnOpen = false,
+                )
             }
             activeReminder?.let { rem ->
                 val tFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }

@@ -33,10 +33,13 @@ import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
 import pl.iptv.owntv.uinuvio.ds.NuvioButton
 import pl.iptv.owntv.uinuvio.ds.NuvioButtonKind
 import pl.iptv.owntv.uinuvio.ds.NuvioCardStatus
-import pl.iptv.owntv.uinuvio.ds.NuvioClock
+import pl.iptv.owntv.uinuvio.ds.NuvioCollection
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
+import pl.iptv.owntv.uinuvio.ds.NuvioDiscoverSkeleton
 import pl.iptv.owntv.uinuvio.ds.NuvioMediaCard
-import pl.iptv.owntv.uinuvio.ds.NuvioRowStatus
+import pl.iptv.owntv.uinuvio.ds.NuvioNavTab
+import pl.iptv.owntv.uinuvio.ds.NuvioNavigation
+import pl.iptv.owntv.uinuvio.ds.NuvioScreen
 import pl.iptv.owntv.uinuvio.ds.NuvioSize
 import pl.iptv.owntv.uinuvio.ds.NuvioSpacing
 import pl.iptv.owntv.uinuvio.ds.NuvioText
@@ -59,10 +62,10 @@ fun NuvioDiscoverScreen(
     stateStore: NuvioStateStore,
     coverResolver: NuvioCoverResolver,
     favoriteIds: Set<Long>,
+    initialWatchedOnly: Boolean = false,
     onBack: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenRecents: () -> Unit,
     onOpenSettings: () -> Unit,
     onPlayLive: (NuvioChannel) -> Unit,
     onPlayArchive: (NuvioChannel, NuvioProgramme, Long) -> Unit,
@@ -71,6 +74,7 @@ fun NuvioDiscoverScreen(
     val p = NuvioColor
     BackHandler(onBack = onBack)
 
+    var watchedOnly by remember(initialWatchedOnly) { mutableStateOf(initialWatchedOnly) }
     var loading by remember { mutableStateOf(true) }
     val prefs by stateStore.prefs.collectAsStateWithLifecycle()
     val followedShows by stateStore.followedShows.collectAsStateWithLifecycle()
@@ -219,36 +223,28 @@ fun NuvioDiscoverScreen(
         if (pr != null) onOpenProgramme(t.channel, pr) else onPlayLive(t.channel)
     }
 
-    Box(Modifier.fillMaxSize().background(p.bg)) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space24),
-        verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NuvioButton(label = stringResource(R.string.nuvio_nav_guide), icon = "tv", kind = NuvioButtonKind.Chip, onClick = onOpenGuide)
+    NuvioScreen {
+        NuvioNavigation(
+            activeTab = NuvioNavTab.DISCOVER,
+            onSearch = onOpenSearch,
+            onToday = onOpenGuide,
+            onDiscover = {},
+            onSettings = onOpenSettings,
+            discoverFocusRequester = firstFocus,
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8)) {
             NuvioButton(
-                label = stringResource(R.string.nuvio_nav_discover),
-                icon = "discover",
+                label = stringResource(R.string.nuvio_discover_watched),
+                icon = "history",
                 kind = NuvioButtonKind.Chip,
-                selected = true,
-                focusRequester = firstFocus,
-                onClick = {},
+                selected = watchedOnly,
+                onClick = { watchedOnly = !watchedOnly },
             )
-            NuvioButton(label = stringResource(R.string.nuvio_nav_search), icon = "search", kind = NuvioButtonKind.Chip, onClick = onOpenSearch)
-            NuvioButton(label = stringResource(R.string.nuvio_nav_recents), icon = "history", kind = NuvioButtonKind.Chip, onClick = onOpenRecents)
-            NuvioButton(label = stringResource(R.string.nuvio_nav_settings), icon = "settings", kind = NuvioButtonKind.Chip, onClick = onOpenSettings)
-            Spacer(Modifier.weight(1f))
-            NuvioClock()
         }
 
         if (loading) {
-            NuvioRowStatus(message = stringResource(R.string.nuvio_rail_loading), loading = true)
+            NuvioDiscoverSkeleton()
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -268,7 +264,7 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (newEpsTiles.isNotEmpty() && "new_eps" !in hidden) {
+                if (!watchedOnly && newEpsTiles.isNotEmpty() && "new_eps" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_new_eps),
@@ -280,7 +276,7 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (favTiles.isNotEmpty() && "fav" !in hidden) {
+                if (!watchedOnly && favTiles.isNotEmpty() && "fav" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_fav),
@@ -292,7 +288,7 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (liveTiles.isNotEmpty() && "live" !in hidden) {
+                if (!watchedOnly && liveTiles.isNotEmpty() && "live" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_live),
@@ -304,7 +300,7 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (eveningTiles.isNotEmpty() && "evening" !in hidden) {
+                if (!watchedOnly && eveningTiles.isNotEmpty() && "evening" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_evening),
@@ -316,7 +312,7 @@ fun NuvioDiscoverScreen(
                         )
                     }
                 }
-                if (archiveTiles.isNotEmpty() && "archive" !in hidden) {
+                if (!watchedOnly && archiveTiles.isNotEmpty() && "archive" !in hidden) {
                     item {
                         DiscoverShelf(
                             title = stringResource(R.string.nuvio_discover_archive),
@@ -342,7 +338,6 @@ fun NuvioDiscoverScreen(
                 }
             }
         }
-    }
     menuTile?.let { tile ->
         val pr = tile.programme
         val isFollowed = pr != null && followedShows.any {
@@ -357,7 +352,6 @@ fun NuvioDiscoverScreen(
             onDismiss = { menuTile = null },
         )
     }
-    }
 }
 
 @Composable
@@ -369,36 +363,33 @@ private fun DiscoverShelf(
     onTileClick: (NuvioTile) -> Unit,
     onTileLongClick: (NuvioTile) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12)) {
-        NuvioText(text = title, variant = NuvioTextVariant.TitleShelf, lines = 1)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12)) {
-            itemsIndexed(tiles, key = { idx, it -> "${it.key}_$idx" }) { _, tile ->
-                val pr = tile.programme
-                val status = when (tile.mark) {
-                    NuvioTileMark.LIVE -> NuvioCardStatus.Live
-                    NuvioTileMark.ARCHIVE, NuvioTileMark.RESUME -> NuvioCardStatus.Archive
-                    else -> null
-                }
-                val img = resolvedCovers[tile.key] ?: tile.resolvedImageUrl ?: pr?.imageUrl
-                val sub = listOfNotNull(
-                    tile.channel.displayName,
-                    pr?.startMs?.let { timeFmt.format(Date(it)) },
-                ).joinToString(" · ")
-                NuvioMediaCard(
-                    image = img,
-                    title = pr?.title ?: tile.channel.displayName,
-                    subtitle = sub,
-                    width = NuvioSize.StillW,
-                    height = NuvioSize.StillH,
-                    status = status,
-                    progress = tile.progress,
-                    series = tile.series,
-                    logoUrl = tile.channel.logoUrl,
-                    channelFallbackLabel = tile.channel.displayName,
-                    onClick = { onTileClick(tile) },
-                    onLongClick = { onTileLongClick(tile) },
-                )
+    NuvioCollection(title = title) {
+        itemsIndexed(tiles, key = { idx, it -> "${it.key}_$idx" }) { _, tile ->
+            val pr = tile.programme
+            val status = when (tile.mark) {
+                NuvioTileMark.LIVE -> NuvioCardStatus.Live
+                NuvioTileMark.ARCHIVE, NuvioTileMark.RESUME -> NuvioCardStatus.Archive
+                else -> null
             }
+            val img = resolvedCovers[tile.key] ?: tile.resolvedImageUrl ?: pr?.imageUrl
+            val sub = listOfNotNull(
+                tile.channel.displayName,
+                pr?.startMs?.let { timeFmt.format(Date(it)) },
+            ).joinToString(" · ")
+            NuvioMediaCard(
+                image = img,
+                title = pr?.title ?: tile.channel.displayName,
+                subtitle = sub,
+                width = NuvioSize.StillW,
+                height = NuvioSize.StillH,
+                status = status,
+                progress = tile.progress,
+                series = tile.series,
+                logoUrl = tile.channel.logoUrl,
+                channelFallbackLabel = tile.channel.displayName,
+                onClick = { onTileClick(tile) },
+                onLongClick = { onTileLongClick(tile) },
+            )
         }
     }
 }

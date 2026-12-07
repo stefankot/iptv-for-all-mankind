@@ -45,6 +45,8 @@ import pl.iptv.owntv.uinuvio.ds.NuvioClock
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
 import pl.iptv.owntv.uinuvio.ds.NuvioListRow
 import pl.iptv.owntv.uinuvio.ds.NuvioRowKind
+import pl.iptv.owntv.uinuvio.ds.NuvioScreen
+import pl.iptv.owntv.uinuvio.ds.NuvioSettingsSkeleton
 import pl.iptv.owntv.uinuvio.ds.NuvioSpacing
 import pl.iptv.owntv.uinuvio.ds.NuvioSurface
 import pl.iptv.owntv.uinuvio.ds.NuvioSurfaceKind
@@ -108,13 +110,7 @@ fun NuvioSettingsScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(p.bg)) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space24),
-        verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
-    ) {
+    NuvioScreen {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
@@ -126,7 +122,10 @@ fun NuvioSettingsScreen(
             NuvioClock()
         }
 
-        telemetry?.let { t ->
+        val t = telemetry
+        if (t == null) {
+            NuvioSettingsSkeleton()
+        } else {
             NuvioSurface(kind = NuvioSurfaceKind.Tray, modifier = Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.padding(horizontal = NuvioSpacing.Space20, vertical = NuvioSpacing.Space12),
@@ -458,13 +457,12 @@ fun NuvioSettingsScreen(
                     )
                 }
             },
-            onToggleOnly = {
-                stateStore.updatePrefs { it.copy(onlyPreferredCountry = !it.onlyPreferredCountry) }
-            },
-            onDismiss = { countryOpen = false },
-        )
-    }
-    }
+                onToggleOnly = {
+                    stateStore.updatePrefs { it.copy(onlyPreferredCountry = !it.onlyPreferredCountry) }
+                },
+                onDismiss = { countryOpen = false },
+            )
+        }
 }
 
 private suspend fun readExtTelemetry(

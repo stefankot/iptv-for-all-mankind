@@ -609,3 +609,313 @@ fun NuvioClock(modifier: Modifier = Modifier) {
         }
     }
 }
+
+@Composable
+fun NuvioPosterCard(
+    image: Any?,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = NuvioSize.PosterW,
+    height: Dp = NuvioSize.PosterH,
+    topLabel: String? = null,
+    status: NuvioCardStatus? = null,
+    badge: String? = null,
+    badgeStrong: Boolean = false,
+    rating10: Double? = null,
+    progress: Float? = null,
+    series: Boolean = false,
+    logoUrl: String? = null,
+    channelFallbackLabel: String? = null,
+    focusRequester: FocusRequester? = null,
+    onFocus: (Boolean) -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+) {
+    val p = NuvioColor
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(NuvioRadius.Radius16)
+
+    NuvioSeriesStack(series = series, width = width, height = height) {
+        Box(
+            modifier
+                .size(width, height)
+                .nuvioOk(focusRequester, onFocus = { focused = it; onFocus(it) }, onLongClick = onLongClick, onClick = onClick)
+                .nuvioFocusLook(NuvioFocusStyle.Card, focused, shape)
+                .clip(shape)
+                .background(NuvioGradient.fallbackTileBrush(channelFallbackLabel ?: title))
+                .semantics { contentDescription = title },
+        ) {
+            NuvioMedia(
+                src = image,
+                alt = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                decodeWidth = width,
+                decodeHeight = height,
+                fallback = {
+                    if (!logoUrl.isNullOrBlank()) {
+                        NuvioMedia(
+                            src = logoUrl,
+                            alt = channelFallbackLabel ?: title,
+                            modifier = Modifier.size(width * 0.6f, height * 0.35f),
+                            contentScale = ContentScale.Fit,
+                            decodeWidth = width * 0.6f,
+                            decodeHeight = height * 0.35f,
+                            fallback = {
+                                Text(
+                                    text = channelFallbackLabel ?: title,
+                                    style = NuvioType.LabelSmall,
+                                    color = p.text70,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = NuvioSpacing.Space12),
+                                )
+                            },
+                        )
+                    } else {
+                        Text(
+                            text = title,
+                            style = NuvioType.LabelSmall,
+                            color = p.text70,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = NuvioSpacing.Space12),
+                        )
+                    }
+                },
+            )
+            Row(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(NuvioSpacing.Space8),
+                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (status != null) NuvioStatusDot(status)
+                val topTag = badge ?: topLabel
+                if (topTag != null) {
+                    NuvioTag(
+                        text = topTag,
+                        kind = if (badgeStrong) NuvioTagKind.BadgeStrong else NuvioTagKind.Badge,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (rating10 != null && rating10 > 0.0) {
+                    NuvioRatingAverage(scores = listOf(NuvioScore("Ocena", rating10, "%.1f".format(Locale.US, rating10))))
+                }
+            }
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(NuvioGradient.ScrimCaption)
+                    .padding(
+                        start = NuvioSpacing.Space8,
+                        end = NuvioSpacing.Space8,
+                        top = NuvioSpacing.Space24,
+                        bottom = NuvioSpacing.Space8,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4),
+            ) {
+                if (progress != null) NuvioProgress(progress)
+                Text(
+                    text = title,
+                    style = NuvioType.Caption,
+                    color = p.text,
+                    maxLines = if (subtitle != null) 2 else 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = NuvioType.CaptionRegular,
+                        color = p.text70,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(Modifier.matchParentSize().background(NuvioGradient.Gloss))
+        }
+    }
+}
+
+@Composable
+fun NuvioMoreCard(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    icon: String = "history",
+    width: Dp = NuvioSize.LandscapeW,
+    height: Dp = NuvioSize.LandscapeH,
+    focusRequester: FocusRequester? = null,
+    onFocus: (Boolean) -> Unit = {},
+) {
+    val p = NuvioColor
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(NuvioRadius.Radius16)
+    val bg = if (focused) p.focus else p.surface
+    val fg = if (focused) p.onFocus else p.white
+    val sub = if (focused) p.onFocus70 else p.text70
+    Box(
+        modifier
+            .size(width, height)
+            .nuvioOk(focusRequester, onFocus = { focused = it; onFocus(it) }, onClick = onClick)
+            .nuvioFocusLook(NuvioFocusStyle.Card, focused, shape)
+            .clip(shape)
+            .background(bg)
+            .border(NuvioSize.Stroke1, if (focused) Color.Transparent else p.fill12, shape)
+            .padding(NuvioSpacing.Space12)
+            .semantics { contentDescription = label },
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(NuvioSize.Icon28)
+                        .clip(CircleShape)
+                        .background(if (focused) p.onFocus.copy(alpha = 0.12f) else p.fill12),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    NuvioIcon(icon, size = NuvioSize.Icon16, tint = fg)
+                }
+                NuvioIcon("chevron-right", size = NuvioSize.Icon16, tint = sub)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = NuvioType.LabelSmall, color = fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, style = NuvioType.CaptionRegular, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NuvioResultCard(
+    image: Any?,
+    title: String,
+    meta: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = NuvioSize.ResultW,
+    height: Dp = NuvioSize.ResultH,
+    status: NuvioCardStatus? = null,
+    badge: String? = null,
+    badgeStrong: Boolean = false,
+    rating10: Double? = null,
+    logoUrl: String? = null,
+    channelFallbackLabel: String? = null,
+    focusRequester: FocusRequester? = null,
+    onFocus: (Boolean) -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+) {
+    val p = NuvioColor
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(NuvioRadius.Radius16)
+    val bg = if (focused) p.focus else p.surface
+    val fg = if (focused) p.onFocus else p.white
+    val sub = if (focused) p.onFocus70 else p.text70
+    val thumbW = 112.dp
+    val thumbH = height - NuvioSpacing.Space12
+    Row(
+        modifier
+            .size(width, height)
+            .nuvioOk(focusRequester, onFocus = { focused = it; onFocus(it) }, onLongClick = onLongClick, onClick = onClick)
+            .nuvioFocusLook(NuvioFocusStyle.Card, focused, shape)
+            .clip(shape)
+            .background(bg)
+            .border(NuvioSize.Stroke1, if (focused) Color.Transparent else p.fill12, shape)
+            .padding(NuvioSpacing.Space4 + 2.dp)
+            .semantics { contentDescription = title },
+        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val thumbShape = RoundedCornerShape(NuvioRadius.Radius16 - 4.dp)
+        Box(
+            Modifier
+                .size(thumbW, thumbH)
+                .clip(thumbShape)
+                .background(NuvioGradient.fallbackTileBrush(channelFallbackLabel ?: title)),
+        ) {
+            NuvioMedia(
+                src = image,
+                alt = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                decodeWidth = thumbW,
+                decodeHeight = thumbH,
+                fallback = {
+                    if (!logoUrl.isNullOrBlank()) {
+                        NuvioMedia(
+                            src = logoUrl,
+                            alt = channelFallbackLabel ?: title,
+                            modifier = Modifier.size(thumbW * 0.6f, thumbH * 0.6f),
+                            contentScale = ContentScale.Fit,
+                            decodeWidth = thumbW * 0.6f,
+                            decodeHeight = thumbH * 0.6f,
+                        )
+                    }
+                },
+            )
+            if (status != null) {
+                Box(Modifier.padding(NuvioSpacing.Space4).align(Alignment.TopStart)) {
+                    NuvioStatusDot(status)
+                }
+            }
+        }
+        Column(
+            Modifier.weight(1f).fillMaxHeight(),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = title,
+                style = NuvioType.LabelSmall,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = NuvioType.CaptionRegular,
+                    color = sub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (badge != null || (rating10 != null && rating10 > 0.0)) {
+                Row(
+                    Modifier.padding(top = NuvioSpacing.Space4),
+                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (badge != null) {
+                        NuvioTag(
+                            text = badge,
+                            kind = when {
+                                status == NuvioCardStatus.Live -> NuvioTagKind.Live
+                                badgeStrong -> NuvioTagKind.Archive
+                                else -> NuvioTagKind.Badge
+                            },
+                        )
+                    }
+                    if (rating10 != null && rating10 > 0.0) {
+                        NuvioRatingAverage(scores = listOf(NuvioScore("Ocena", rating10, "%.1f".format(Locale.US, rating10))))
+                    }
+                }
+            }
+        }
+    }
+}
