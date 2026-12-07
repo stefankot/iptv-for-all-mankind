@@ -1,0 +1,195 @@
+# Audyt UX aplikacji IPTV (`pl.iptv.owntv`) na JMGO — wyniki i rekomendacje (07.12.2026)
+
+0 poprawek w aplikacji (audyt bez zmian w kodzie); na urządzeniu sprawdzono 20 ścieżek (S01–S20) i zmierzono start aplikacji; spójność słów i czytelność oceniono na zrzutach (S22, S23).
+
+- **Nowa makieta (canvas):** https://claude.ai/artifact/7jmauaCFuQ5yLMHoCqK8cE — strona „Nowa makieta IPTV” (31 ekranów N01–N25, przy każdym notatka „co i dlaczego”), strona „Stara makieta IPTV (kopia)” (17 ekranów 1:1).
+- **Źródła makiety:** `nuvio-tv-interface/rebuild-iptv/` (`nowa.py` generuje ekrany, `build.py` sprawdza i robi kopię do canvas). Tylko komponenty Niunia (DS 2.6.0), bez stylów na ekranach.
+- **Notatki z urządzenia:** `PARTIA1A.md` (S01–S05), `PARTIA1B.md` (S06–S10), `PARTIA2.md` (S11–S20), `PARTIA3-spojnosc.md` (spójność słów i czytelność ze zrzutów: S22, S23), zrzuty 960 px w `shots/`.
+- **Persona:** Pani Ewa, 50+, Warszawa, nietechniczna; wieczorem wiadomości i seriale; nie zna słów EPG, catch-up, VOD.
+
+## Stara plansza → nowa (dla wdrożenia)
+| Stara makieta | Nowa makieta |
+| --- | --- |
+| LiveTV, LiveTVRow, LiveTVFav | N02 Przewodnik — teraz, N16 wszystkie kanały i numer z pilota (+ N01 Start, przewodnik nie jest już na starcie) |
+| LiveTVDiscover | N01b Start — całość (rzędy z tytułami) |
+| LiveTVOptions, PlayerLiveGroup | N14 Więcej / długie OK, N14b potwierdzenie |
+| LiveTVGuide (wybór przewodnika EPG) | N18 Ustawienia → „Dane przewodnika”, technika w „Dla zaawansowanych” |
+| LiveTVRegion | N17 lista grup kanałów („Pokaż kanały”), N17b Kraj i język |
+| LiveTVSearch | N12 Szukaj, N13 literówka / brak wyników |
+| TvTiles | N25 stany kafelka i komórki przewodnika |
+| Programme, ProgrammeFlat, PlayerLiveInfo | N11 / N11b / N11c (Android 11) opis programu |
+| PlayerLive | N05 nakładka, N05b mini-przewodnik, N06 lista kanałów, N04 zmiana kanału |
+| PlayerLiveDelay | N07 od początku, N21 pauza |
+| PlayerLiveArchive | N08 z archiwum (reklamy) |
+| PlayerLiveError | N10 kanał nie działa (+ N09 ładowanie, N24 brak internetu) |
+| — (nowe) | N03 przewodnik wstecz z archiwum, N15 dźwięk i napisy, N19 pierwsze uruchomienie, N20 wyjście, N22 przypomnienie, N23 kanał z PIN |
+
+## Najkrócej
+Aplikacja ma dobre fundamenty (wyraźny biały fokus, szybkie reakcje na pilota, „Wstecz” wraca na to samo miejsce, podgląd kanału przy fokusie, „Od początku”, pomijanie reklam w archiwum). Ma też szkielety przy starcie (pierwsza klatka po 1 s), ciepły start 0,2 s, czytelny panel INFO i bezpieczne okno wyjścia z „Zostań”. Przegrywa na czterech rzeczach: (1) **czarne ekrany bez słowa** (do 35 s), (2) **niespójne dane** (godziny programu niezgodne z zegarem, „Wznów 362:00” dla kanału na żywo, podgląd innego programu), (3) **brak hierarchii**: na jednym ekranie startowym są 4 pigułki, rząd kart, 14 chipów i siatka, a najprostsze zadania („TVN24”, „co o 20:00”, „wczorajsze Fakty”) wymagają 13–60 naciśnięć; (4) **język techniczny** (Ustawienia „RAM, FTS4, Tidy View, AdSkip”, opcje kanału „EPG ch854, catch-up”).
+
+## Zgodność ze standardami TV (pomiary)
+| Standard | Wynik | Stan |
+| --- | --- | --- |
+| Obraz < 2 s od OK (TTFF) | na żywo: pełny ekran 1,9 s, obraz ok. 4 s; archiwum 4,6–5,0 s; część archiwum nie startuje wcale (> 35 s), błąd po 20–25 s | ✗ |
+| Reakcja fokusu < 100 ms | natychmiast (chipy, wiersze, siatka) | ✓ |
+| Zimny start < 4 s | pierwsza klatka 1,0 s (3 pomiary, szkielet ekranu); treść widać po 3,6–5,1 s; ciepły start 0,22 s | ~ |
+| Zmiana kanału CH± | dźwięk po 1,4–3,3 s, w tym czasie czarny ekran bez nazwy kanału | ✗ |
+| ≤ 3 naciśnięcia do oglądania | wznowienie: 1 ✓; kanał po nazwie: ok. 15; program o 20:00: 13–15; wczoraj: 12–60; szukanie „fakty”: 27 + 6 | ✗ |
+| Menu 4–5 pozycji z podpisami | 4 pigułki + 14 chipów w jednym rzędzie (ostatni ucięty), „Dziś”/„Odkrywaj” niejasne | ✗ |
+| „Oglądaj dalej” jako pierwszy rząd | jest, ale z duplikatami i kanałami na żywo jako „Wznów 362:00” | ~ |
+| Archiwum: oznaczenie i okno dostępności | okno widać dopiero w odtwarzaczu; brak wyszarzenia programów spoza archiwum | ✗ |
+| Skok „Teraz” w przewodniku | brak (powrót 6 × ◄) | ✗ |
+| Wspólne wyszukiwanie odporne na literówki | tylko archiwum EPG, bez kanałów i „na żywo”, bez poprawek | ✗ |
+| Błędy prostym językiem + co zrobić | „Uszkodzony strumień lub nieobsługiwany kodek”, „Dodaj listę M3U lub konto Xtream” | ✗ (przycisk „Następny kanał” — dobry) |
+| Szkielety/ładowanie zamiast pustki | start aplikacji: szkielety ✓; przy kanałach czarny ekran do 35 s; siatka miga „Brak programu TV” po powrocie | ✗ |
+| Ciemny motyw, kontrast fokusu ≥ 3:1 | ciemny, biały fokus | ✓ |
+| Mini-przewodnik bez zatrzymania obrazu | panel „Informacje” jest; listy kanałów w odtwarzaczu brak | ✗ |
+| Start-Over („Od początku”) | jest | ✓ |
+
+## Rekomendacje — od najważniejszej
+Waga: **1** = blokuje albo myli Panią Ewę, **2** = poważnie utrudnia, **3** = drobne. „Makieta” = plansza w nowym canvas. „DS” = czym to zrobić w Niunia.
+
+### 1. Nigdy czarny ekran bez słowa (waga 1)
+- **Problem:** po OK czarny ekran 3–4 s (na żywo), 20–25 s (zepsuty kanał, potem błąd), ponad 35 s bez żadnego komunikatu (wczorajsze „Fakty” TVN / TVN 24 BiS z przewodnika i z wyszukiwarki). Pani Ewa nie wie, czy czekać, czy pilot zadziałał, czy telewizor się zepsuł. (S02, S03, S04, S06, S08)
+- **Rozwiązanie:** od pierwszej klatki po OK ekran „Włączam 12 · TVN 24” + co leci + wskaźnik; po 8 s „Trwa dłużej niż zwykle” i wyjścia; po 15 s komunikat błędu (pkt 12). Limit czasu dla archiwum taki sam jak dla kanału na żywo.
+- **Makieta:** N09, N10. **DS:** istniejące (`NHero blurred`, `NContentBlock`, `NIndicator spinner`, `NButton`).
+
+### 2. Zmiana kanału pokazuje, gdzie jestem (waga 1)
+- **Problem:** CH+/CH− przełącza bez numeru i nazwy kanału, z czarnym ekranem 1–3 s; ▲ w odtwarzaczu zmienia głośność zamiast kanału (S04). Cyfra przełącza od razu po pierwszej cyfrze, bez numeru na ekranie — kanału 12 nie da się wpisać; w przewodniku cyfry nic nie robią, a do kanału na literę C trzeba ok. 30 × ▼; lista nie mówi, gdzie jestem (S17, S20).
+- **Rozwiązanie:** natychmiast baner: numer + nazwa, co teraz i do której, co potem (4 s, bez fokusu). Cyfry wszędzie = numer kanału: na ekranie wpisany numer, 2 s na kolejną cyfrę; w odtwarzaczu przełączenie z banerem, w przewodniku fokus na tym kanale. Lista kanałów po numerach, numer przy każdym kanale. ▲/▼ przy otwartej nakładce = zmiana kanału, nie głośność.
+- **Makieta:** N04, N16. **DS: zmiana Z-24** — `NPlayerControls number` (numer nad nazwą w przełączniku kanałów).
+
+### 3. Jedna prawda o programie (waga 1)
+- **Problem:** nakładka podaje „Serwis informacyjny 09:30–09:55” przy zegarze 15:31 (pasek 100%), siatka dla tego kanału „Brak programu TV”, podgląd mówi o jeszcze innym programie; kanał na żywo w „Wznów” jako „362:00” (minuty), który po OK kończy się błędem, choć kanał działa; podgląd na żywo przy programie z 20:20 lub z archiwum (S02, S03, S04, S05, S06). W odtwarzaczu godziny programu są stale przesunięte o ok. 6 h względem zegara (09:30 przy 15:31, 09:30–10:25 przy 16:15, 10:20 przy 16:27), a na Głównej te same kanały mają godziny poprawne — dwa źródła czasu; kanał z czerwonym „Niedostępny” po OK normalnie gra (S11, S13). To samo w S20 (10:25–11:20 przy 16:37), a dolna belka w „Dla dzieci” opisuje program innego kanału (S19); dla TVN 7 godziny są poprawne (S18), więc błąd dotyczy części kanałów.
+- **Rozwiązanie:** reguły danych: (a) kafelek kanału na żywo pokazuje to, co leci TERAZ (bez „Wznów”); „Wznów” tylko dla nagrań z archiwum, z czasem „zostało 12 min”; (b) brak danych przewodnika = jedna komórka „Brak opisu programu — OK, aby oglądać”, nie stary program; (c) podgląd wideo tylko dla programu „teraz”, przy innych kadr + „Z archiwum” / godzina; (d) zła pozycja archiwum → włącz kanał na żywo zamiast błędu; (e) jedno źródło czasu dla całej aplikacji — programista sprawdza strefę czasową źródła rozpiski w odtwarzaczu (stałe 6 h wskazuje na błąd strefy, nie na dane dostawcy); (f) „Niedostępny” tylko po prawdziwej nieudanej próbie i tylko do następnej próby (bez blokady na 24 h), szarym tekstem, a OK zawsze próbuje włączyć.
+- **Makieta:** N01, N02 (wiersz 13 · TVN 24 BiS), N03. **DS:** istniejące.
+
+### 4. Start: jedno pytanie na rząd, bez siatki (waga 1)
+- **Problem:** ekran startowy łączy rząd kart, 4 pigułki, 14 chipów i siatkę przewodnika, która w filtrze startowym to same „Brak programu TV”; rząd kart zmienia znaczenie zależnie od chipa (Wznów / jeden kanał / obce kanały „na żywo”) bez tytułu; dwie identyczne karty „Gry małżeńskie”; „Ostatnie” to alfabetyczna lista wszystkich kanałów (S01, S03, S09, S10). Karty z „Wznów” nie da się usunąć — długie OK otwiera stronę programu bez takiej opcji; podpisy „Wznów · 413:53” (minuty) (S16).
+- **Rozwiązanie:** start = rzędy z tytułami: „Oglądaj dalej” (pierwszy, fokus na ostatnim kanale, bez duplikatów) · „Teraz na Twoich kanałach” · „Przegapione — obejrzyj z archiwum” (plakietka „jeszcze N dni”) · „Dziś wieczorem” (godzina) · „Teraz: filmy/sport/informacje” (tylko niepuste). Nad rzędami opis tego, co ma fokus, i podpowiedź „OK — oglądaj · przytrzymaj OK — więcej”. Przewodnik osobno (pkt 6). U góry 3 akcje z podpisem: Szukaj · Przewodnik · Ustawienia. W menu „Więcej” kafelka: „Usuń z Oglądaj dalej”.
+- **Makieta:** N01, N01b. **DS:** istniejące (`NCollection rail title`, `ProgrammeTile`, `NHero preview`, `NContentBlock info`).
+
+### 5. Odtwarzacz: OK nie zatrzymuje telewizji, przyciski z podpisami, lista kanałów (waga 1)
+- **Problem:** po OK fokus stoi na „Pauza” — kolejne OK zatrzymuje telewizję na żywo bez komunikatu; 7–9 okrągłych ikon bez podpisów (↺, ✓, „i” — opisy tylko dla czytnika ekranu), ostatnia ucięta przy krawędzi; nakładka znika po ok. 6 s także w trakcie chodzenia po przyciskach i fokus wraca wtedy na „Pauzę”, więc do „i” trudno dojść; listy kanałów w trakcie oglądania nie ma (jest tylko w oknie błędu); panel „Informacje” nie znika, Wstecz działa za drugim razem; w „Audio” jeden pusty wiersz bez nazwy ścieżki, karty Audio / Napisy / Opcje zmieniają listę dopiero po OK. (S01, S02, S04, S11, S12)
+- **Rozwiązanie:** 5 przycisków z podpisami w kolejności częstości: Kanały · Od początku · Pauza · Dźwięk i napisy · Więcej; fokus startowy na „Kanały”; nakładka znika po 8 s BEZ naciśnięć (każde naciśnięcie liczy od nowa). Lista kanałów z boku (numer · nazwa, co leci, ✓ przy bieżącym), obraz gra dalej. Pauza pokazuje „Wstrzymane · 2 min za transmisją” + „Wznów” / „Na żywo”. „Dźwięk i napisy” = dwie krótkie listy jedna pod drugą, nazwy po polsku, ścieżka bez nazwy jako „Dźwięk 1” (nigdy pusty wiersz).
+- **Makieta:** N05, N06, N21, N15. **DS:** istniejące — podpis pod ikoną to `NButton kind="icon" caption`, lista to `NOverlay panel` + `NListRow track`.
+
+### 6. Przewodnik: „Teraz” jednym OK, dzień i archiwum widoczne (waga 1–2)
+- **Problem:** do 20:00 ok. 13 naciśnięć, powrót 6 × ◄; do wczoraj 35–60 × ◄; pasek dni w nielogicznej kolejności (czw. 10, śr. 9, Jutro, Dziś, Wczoraj…), startuje na „Jutro” albo zapamiętanej pozycji „czw. 3 01:30”; „Dziś” to w praktyce przewodnik; brak oznaczenia, które minione programy można obejrzeć i do kiedy; pierwsze ▼ z chipa pomija pierwszy wiersz; po powrocie z odtwarzacza siatka miga „Brak programu TV”. (S02, S05, S06, S10)
+- **Rozwiązanie:** jeden pasek: najpierw KIEDY („● Teraz”, „Dziś” z kalendarzem: Wczoraj · Dziś · Jutro w kolejności), potem KTÓRE kanały; przewodnik zawsze otwiera się na „teraz” i pierwszym kanale; minione programy z archiwum = zielona kropka + „Do obejrzenia jeszcze 7 dni” nad siatką, bez archiwum = przygaszone; numer kanału przy nazwie; dane z pamięci podręcznej zamiast migania.
+- **Makieta:** N02, N03. **DS: zmiana Z-25** — `NEpgCell archive` + stan minionego programu (`NEpgGrid now`), nowy token `text-56` (4,8:1 na `surface`; `text-50` dawał 4,14:1).
+
+### 7. Mniej filtrów, prostsze nazwy (waga 2)
+- **Problem:** 14 chipów w rzędzie (ostatni ucięty), „Ostatnie” = alfabet wszystkich kanałów, puste kategorie („Dla dzieci”, „Sport”) pokazują same „Brak programu TV”, „Rozrywka” — „Dodaj listę M3U lub konto Xtream”; nazwy grup dostawcy „Dream 4K: |PL| ✪ OGÓLNE”; obce kanały w „Sport”; zaznaczony chip nie zgadza się z fokusem; „Seriale” nie ukrywa kanałów bez seriali, a skróty „S1 · O17”, „S27E1741” nic nie mówią. (S02, S09, S10, S18, S19)
+- **Rozwiązanie:** nad przewodnikiem 3 przyciski: ● Teraz · Dziś | jeden przycisk z nazwą obecnej grupy („Ulubione”); OK otwiera listę grup „Pokaż kanały”: Ulubione · Wszystkie kanały · kategorie po polsku (tylko niepuste, z liczbą kanałów) · Kraj i język; filtr języka domyślnie „polski”. Więcej przycisków nie mieści się obok podglądu (sprawdzone w makiecie).
+- **Makieta:** N02, N16, N17. **DS:** istniejące (`NButton chip`, `NOverlay panel`, `NListRow`).
+
+### 8. Wyszukiwanie: kanały i „teraz” najpierw, literówki, podpowiedzi (waga 2)
+- **Problem:** „fakty” = 27 naciśnięć; wyniki tylko z archiwum (bez kanałów, „na żywo”, filmów); brak poprawek literówek i rankingu; pusty wynik „Brak pasujących programów w tej sekcji”; „Ostatnio szukane” zapisuje każdą literę; Wstecz z wyniku wraca na literę „A”. (S08)
+- **Rozwiązanie:** po 2–3 literach podpowiedzi; wyniki w grupach Kanały · Teraz w telewizji · Z archiwum · Później; literówka → „Wyniki dla »fakty«” + „Szukaj dokładnie »fatky«”; historia tylko zatwierdzonych haseł; Wstecz wraca na wynik. Szukanie głosem z pilota (jeśli pilot ma mikrofon).
+- **Makieta:** N12, N13. **DS:** istniejące (`NCollection search-keyboard`, `NListRow suggestion/track`, `NButton chip`). **Luka DS:** brak ikony mikrofonu.
+
+### 9. Ulubione: widać, co się stało, nic nie znika przypadkiem (waga 1–2)
+- **Problem:** dodanie tylko długim OK, którego nic nie podpowiada; brak potwierdzenia; znaczek „2” na chipie przy 6 kanałach, nie zmienia się po dodaniu; lista „Ulubione” startuje przewinięta (S07). W oknie „Opcje: 13 Ulica” fokus ląduje od razu na przełączniku „Usuń kanał z ulubionych” — jedno przypadkowe OK usuwa kanał bez pytania i bez komunikatu (S12).
+- **Rozwiązanie:** zamiast przełącznika — pozycja, która mówi, co zrobi. Kanał spoza ulubionych: „Dodaj do ulubionych” pierwsza, z fokusem. Kanał w ulubionych: „Usuń z ulubionych” niżej, nigdy pod domyślnym fokusem (fokus na „Opis programu”). Każda zmiana: komunikat z liczbą zgodną z listą („Dodano TVN do ulubionych · 7 kanałów”, „Usunięto TVN z ulubionych · zostało 6 kanałów”); bez liczników na chipach; lista od pierwszego kanału.
+- **Makieta:** N14, N14b. **DS:** istniejące (`NOverlay panel`, `NContentBlock toast`).
+
+### 10. Archiwum: wznawianie z miejsca, reklamy, powrót na żywo (waga 2)
+- **Problem:** karta „Wznów” otwiera archiwum od 00:00; żółta etykieta „Reklamy: 4” bez wyjaśnienia; długie zdanie „Emisja programu dostępna do …” małą czcionką (S01, S03). Przy cofaniu na żywo: „Opóźnienie −01:00” bez wyjaśnienia, czarny ekran bez „Ładuję”, pasek postępu nie pokazuje cofnięcia, a po „Na żywo” licznik jeszcze ok. 3 s pokazuje „−01:32” i fokus skacze na Pauzę (S11).
+- **Rozwiązanie:** wznowienie zawsze z miejsca przerwania; bloki reklam na pasku + w trakcie reklamy przycisk „Pomiń reklamę” z fokusem; w nagłówku „Z ARCHIWUM · wczoraj 21:00–22:00 · jeszcze 6 dni”; przy oglądaniu z opóźnieniem żółty pasek „−41 min” + słowami, co to znaczy („oglądasz od początku”, „1 min za transmisją”), pasek z pozycją i krawędzią „NA ŻYWO”, pierwszy przycisk „Na żywo”; po nim od razu plakietka NA ŻYWO.
+- **Makieta:** N07, N08. **DS: zmiana Z-26** — `NInput seek ads` (bloki reklam), token `ad-segment`.
+
+### 11. Opis programu: główny przycisk zależy od czasu (waga 2)
+- **Problem:** fokus startuje na „Przewodnik” (wstecz); „Oglądaj z archiwum” i „Oznacz obejrzane” przy programie, który jeszcze się nie zaczął; opis innego programu ucięty „k…”; w „Odkrywaj” OK otwiera szczegóły zamiast odtwarzania. (S05, S10)
+- **Rozwiązanie:** trwa → „Oglądaj na żywo” (fokus) + „Od początku”; później → „Przypomnij mi” (fokus) + „Oglądaj kanał teraz”; minął z archiwum → „Oglądaj” + „jeszcze N dni”; minął bez archiwum → „Nie da się już obejrzeć” + następna emisja. Bez „Oznacz obejrzane”.
+- **Makieta:** N11, N11b, N22 (przypomnienie). **DS:** istniejące (`NHero detail`, `NButton haze`).
+
+### 12. Błędy i puste stany prostym językiem (waga 2)
+- **Problem:** „Uszkodzony strumień lub nieobsługiwany kodek”, „zostanie pominięty przy przełączaniu przez 24 godziny”, „Dodaj listę M3U lub konto Xtream w źródłach”, „Te kanały nie mają jeszcze programu EPG”; w opcjach kanału „Dopasuj przewodnik EPG ch854”, „catch-up”, „Archiwum 7 dni”, „Widok kinowy”, „Skróty pilota (Live TV)”; pierwsze Wstecz w oknie błędu i w oknie opcji kanału nie działa. (S03, S05, S09, S10, S12)
+- **Rozwiązanie:** każdy komunikat: co się stało · czy to wina telewizora · co zrobić (2–3 przyciski); słownik (sekcja „Słownik” niżej): EPG → „przewodnik”, catch-up → „archiwum”, źródło/M3U/Xtream → „lista kanałów od dostawcy”; Wstecz zawsze za pierwszym razem. Brak internetu ≠ zepsuty kanał.
+- **Makieta:** N10, N19, N24. **DS:** istniejące.
+
+### 13. Ustawienia: krótka lista słowami widza, technika za jednym wierszem (waga 2)
+- **Problem:** tytuł „Ustawienia Live TV i :ext”, ok. 30 pozycji na 4 ekranach, przewijanie po jednej; na górze blok „RAM: MID_RAM, PSI, WAL, FTS4 EPG, Tidy View”, dalej „AdSkip v2.1, HIGH/LOW”, „Silnik :ext”, „iptv-org/KE/EPG.OVH”, „Podgląd wideo w przewodniku (640×360)”; przyciski „Dodaj / odśwież EPG.OVH”, „Przebuduj grupy Tidy View” obok zwykłych przełączników, bez ostrzeżenia; na tym ekranie brak rozmiaru tekstu, napisów i PIN-u. (S14)
+- **Rozwiązanie:** 5 grup: Kanały i programy · Wygląd i dźwięk · Bezpieczeństwo · Pomoc · Dla zaawansowanych; każdy wiersz z obecną wartością po prawej; wszystko techniczne (pamięć, źródła rozpiski, przebudowa grup, klasyczny wygląd) za jednym wierszem „Ustawienia techniczne” na końcu; czynności, które coś przebudowują, pytają przed startem.
+- **Makieta:** N18. **DS:** istniejące (`NCollection settings`, `NListRow setting/header`).
+
+### 14. „Dziś” i „Odkrywaj” — połączyć ze startem i przewodnikiem (waga 2)
+- **Problem:** „Dziś” = przewodnik z paskiem dni i pustym panelem; „Odkrywaj” = filtry „Dostępność”, „Typ: Wszystkie”, treści po hiszpańsku/francusku, opisy po angielsku z plakatem innego programu. (S10)
+- **Rozwiązanie:** usunąć obie pigułki; ich zadania przejmują rzędy startu (N01b) i wybór dnia w przewodniku (N02); dane z innych języków za filtrem „Kraj i język”.
+- **Makieta:** N01b, N02, N17.
+
+### 15. Czytelność z 3 m (waga 2)
+- **Problem:** ucięte tytuły („Serwis informacyjny, Pr…”, „Krop… 20:00”, „Estonia: Katastrofa na mor…”) i chipy; na zrzutach 960 px (= dp sceny) wiele tekstów ma 9–11 dp, czyli mniej niż najmniejszy rozmiar w DS (12): godziny w siatce, podpisy kart i „Wznów · 44:25”, „Emisja programu dostępna do…”, „Opóźnienie −01:00”, „INFORMACJE O PROGRAMIE” (10 dp kapitalikami), drugie zdania w oknie błędu, podpisy w Ustawieniach; szare „Brak programu TV” na ok. 90% siatki; dolny pasek z opisem nachodzi na ostatni wiersz siatki (tekst na tekście); nakładka zasłania paski stacji, podgląd zasłania zegar; Główna ok. 30, Szukaj ok. 40 elementów naraz. (S01–S05, S08, S10, S11, S14; `PARTIA3-spojnosc.md`)
+- **Rozwiązanie:** tylko skala DS: najmniej 14 dp dla wszystkiego, co widz ma przeczytać (12 dp wyłącznie na meta obok większego tytułu), godziny w przewodniku 14 dp; tekst na obrazie zawsze na ciemnym przejściu z kontrastem ≥ 4,5:1; tytuł w 2 liniach bez ucinania; jedna linia meta (stan · godziny · kanał · do końca); opis elementu z fokusem w stałym miejscu nad treścią, nigdy na siatce; nakładka tylko na dole; zegar zawsze widoczny; mniej elementów naraz (pkt 4, 7, 8).
+- **Makieta:** N01, N02, N05, N12. **DS:** istniejące (typografia DS, `lines`, `NNavigation top-actions clock`).
+
+### 16. Długie OK i MENU: zawsze „Więcej” (waga 2–3)
+- **Problem:** nic nie mówi, że długie OK otwiera opcje (S07); na kanale i na programie otwiera to samo okno „Opcje: kanał”, bez opcji programu (S16); w odtwarzaczu długie OK działa jak zwykłe OK (pauza), a MENU nic nie robi (S20).
+- **Rozwiązanie:** długie OK i MENU wszędzie otwierają „Więcej” dla tego, co ma fokus (kanał, program, kafelek, odtwarzacz); podpowiedź pod opisem na starcie („przytrzymaj OK — więcej”) i ta sama treść w przycisku „Więcej” w odtwarzaczu.
+- **Makieta:** N01, N05, N14.
+
+### 17. Wyjście, dzieci, PIN, brak sieci (waga 2)
+- **Problem:** okno „Wyjść z aplikacji?” z fokusem na „Zostań” jest dobre, ale z głębi listy jedno Wstecz od razu o nie pyta, jego tekst odwołuje się do nazw klawiszy („Naciśnij Wyjdź… lub Wstecz”), a po HOME fokus wraca na „Szukaj” zamiast tam, gdzie był (S15). „Dla dzieci” to tylko filtr — jeden ruch do wszystkich kanałów; PIN-u nie ma na ekranie Ustawień (S19, S14).
+- **Rozwiązanie:** okno wyjścia zostaje; Wstecz w liście najpierw na górę, dopiero tam pytanie; tekst bez nazw klawiszy; po HOME fokus tam, gdzie był. „Tryb dla dzieci” w Ustawieniach (tylko kanały dla dzieci, wyjście PIN-em); kanał z PIN-em od razu z klawiaturą (cyfry pilota działają); brak internetu sam próbuje ponownie.
+- **Makieta:** N20, N18, N23, N24. **DS:** istniejące (`NOverlay dialog`, `NCollection keys`, `NListRow setting`).
+
+## Słownik — jedna nazwa na jedną rzecz
+Dziś ta sama rzecz ma 3–5 nazw albo znaków (pełna tabela: `PARTIA3-spojnosc.md`). W całej aplikacji i w makiecie:
+
+| Dziś | Jedna nazwa |
+| --- | --- |
+| archiwum, catch-up, „Emisja programu dostępna do…”, „Archiwum 7 dni”, „Poprzednie odcinki” | „Z archiwum” + „jeszcze N dni” |
+| LIVE, czerwona kropka bez tekstu, „Teraz” w różnych znaczeniach | „Na żywo” (kropka tylko obok tekstu); „Teraz” tylko jako skok w przewodniku |
+| ulubione jako „+”, ✓, serce, chip „Ulubione 2” | „Ulubione” + gwiazdka; ✓ tylko „wybrane / teraz oglądasz” |
+| „Wznów · 44:25”, „Ostatnie”, „Obserwowany”, „Nowy” | rząd „Oglądaj dalej”, przycisk i plakietka „Wznów” |
+| EPG, ramówka, rozpiska, „Pełna ramówka i archiwum”, „Programy EPG (5)” | „Przewodnik” (w Ustawieniach „Dane przewodnika”) |
+| „Opóźnienie −01:00” | „−1 min” + słowami „1 min za transmisją”, przycisk „Na żywo” |
+| „Audio”, „Audio i napisy”, karty Audio / Napisy / Opcje | „Dźwięk i napisy” |
+| „Opcje: Biznes24”, „Informacje o kanale”, długie OK bez podpowiedzi | „Więcej” (+ „przytrzymaj OK — więcej”) |
+| „Niedostępny”, „nie odpowiada”, „Uszkodzony strumień lub nieobsługiwany kodek”, „zostanie pominięty” | „Ten kanał teraz nie działa” + co zrobić |
+| „Brak programu TV”, „Te kanały nie mają jeszcze programu EPG”, „Brak pasujących programów w tej sekcji” | „Brak opisu programu — OK, aby oglądać”; w szukaniu „Nic nie znaleziono dla »…«” |
+| pigułka „Dziś” (zmienia się w „Wczoraj”) i dzień „Dziś” | pigułka znika; Wczoraj · Dziś · Jutro tylko jako dzień w przewodniku |
+| M3U, Xtream, źródło, QR, EPG.OVH, iptv-org | „Lista kanałów” (od dostawcy); reszta w „Dla zaawansowanych” |
+| „Reklamy: 4”, AdSkip, HIGH/LOW | bloki reklam na pasku + „Pomiń reklamę”; ustawienie „Reklamy w archiwum” |
+| Live TV, Tidy View, VOD, :ext | „Telewizja”, „Łączenie powtórzonych kanałów”, „Filmy i seriale”; reszta ukryta |
+| daty „niedz. 6”, „sob. 05.12”, „06.12 19:45” | „wczoraj 21:00”, „sob. 5.12, 19:45” — zawsze dzień tygodnia + data |
+| „S1 · O17”, „S27E1741”, „S11 · O745” | „sezon 11, odcinek 745” |
+
+## Pilot — jeden przycisk, jedno znaczenie
+| Przycisk | Dziś (S01–S20) | Wszędzie tak samo |
+| --- | --- | --- |
+| OK | lista: oglądaj; odtwarzacz: pasek, a drugie OK = pauza (fokus na Pauzie) | lista: oglądaj; odtwarzacz: nakładka z fokusem na „Kanały”, pauza świadomie |
+| długie OK | lista: okno „Opcje” albo strona programu; odtwarzacz: jak OK | zawsze „Więcej” dla tego, co ma fokus |
+| MENU | odtwarzacz: nic | jak długie OK |
+| INFO | czytelny panel o programie (dobry); nie znika po zmianie kanału | jak dziś; po zmianie kanału baner zamiast panelu |
+| Wstecz | działa za pierwszym razem (poza oknem błędu i „Opcje”); z głębi listy od razu „Wyjść?” | zamyka warstwę; w liście najpierw na górę; na starcie pytanie z „Zostań” |
+| cyfry | odtwarzacz: przełącza po 1 cyfrze, bez numeru; przewodnik: nic | numer kanału na ekranie, 2 s na kolejną cyfrę; odtwarzacz przełącza, przewodnik przenosi fokus |
+| CH+ / CH− | odtwarzacz: kanał (1,4–3,3 s czarnego ekranu); przewodnik: strona ok. 6 kanałów | odtwarzacz: kanał z banerem od razu; przewodnik: strona — numery pokazują, gdzie jestem |
+| ▲ / ▼ w odtwarzaczu | głośność | zmiana kanału jak CH±; głośność tylko klawiszami głośności |
+| ◄ w odtwarzaczu | cofa o ok. 1 min, „Opóźnienie −01:00” | cofa, a na pasku słowami „1 min za transmisją” i przycisk „Na żywo” |
+
+## Design system Niunia — zmiany zrobione (2.6.0, w `nuvio-tv-interface`, niezacommitowane)
+- **Z-24** `NPlayerControls` / `NNavigation channel-switch` `number` — numer kanału nad nazwą (label 16/22, text-70).
+- **Z-25** `NEpgCell archive` + stan minionego programu z `NEpgGrid now`; nowy token `text-56` (ref) → `comp.epg.past-text`.
+- **Z-26** `NInput seek ads` — bloki reklam; nowy token `ad-segment` → `comp.seek.ad`.
+- Opisy: `ZMIANY-DO-WDROZENIA.md` (Z-24…Z-26), `design-system/CHANGELOG.md` 2.6.0, README trzech komponentów (generowane z `build-docs.py`). `rebuild/sync.py`: 64 błędy lint w głównej makiecie to brakujące lokalnie obrazy innych ekranów (Awards*, Studio, Library*…), istniały wcześniej.
+
+## Luki w DS (do decyzji, nie zmieniane)
+- `ProgrammeTile` ma prop `time`, ale go nie rysuje (tylko w aria-label) — w makiecie godzina/„jeszcze N dni” trafia do plakietki `badge`; lepiej: czas emisji w podpisie kafelka.
+- Komunikat z jednym przyciskiem i fokusem (przypomnienie, „Pomiń reklamę”) — `NContentBlock toast` jest dziś „bez fokusu” (Z-22); makieta N22 kładzie w nim `NButton` — potrzebna decyzja, czy toast może brać fokus.
+- `QrPanel` jest w spisie presetów, ale paczka nie ma kodu QR — przy pierwszym uruchomieniu dane od dostawcy wygodniej wpisać telefonem.
+- Brak ikony mikrofonu (szukanie głosem).
+- `NListRow` nie ma miejsca na numer kanału (makieta: „2 · TVN” w etykiecie).
+- Brak wskaźnika pozycji na długiej liście („12 z 812”) — w makiecie N16 zastępują go numery kanałów i zdanie nad siatką; przy setkach kanałów warto dodać wariant `NIndicator` (np. `kind="position"`).
+
+## Nie sprawdzono / do pomiaru
+- „Pełne ustawienia systemowe OwnTV” (S14) — wejście zablokowały uprawnienia w teście; PIN, rozmiar tekstu i język mogą być tam.
+- Biblioteka filmów i seriali z odcinkami i „następnym odcinkiem” (S18) — poza „Odkrywaj” nie znaleziona; sprawdzono tylko seriale na żywo.
+- Prawdziwy błąd strumienia (S13) — kanał „Niedostępny” zagrał; działanie ↺ „od początku” na żywo (S11).
+- Skutki testów: w „Wznów” zostały karty „Fakty” (TVN), „Fakty” (TVN 24 BiS) i „Ranking Mazura” — aplikacja nie pozwala ich usunąć (S16). 13 Ulica jest w ulubionych (w S12 przypadkowe OK na przełączniku; stan po teście sprawdzony na liście). Strefa czasowa JMGO: Europe/Warsaw (zmieniona na początku audytu).
+- Wyszarzenia programów spoza okna archiwum — nie znalezione w 4 dniach wstecz (pełne 7 dni nieprzejrzane).
+- Wpisywanie tekstu z adb nie działa w polu Szukaj (literówki sprawdzone strzałkami).
+
+## Uwaga o bezpieczeństwie
+Klucz SSH i hasło do domowego serwera z wiadomości zlecenia nie zostały użyte (serwer nie był potrzebny). Klucz prywatny trafił do rozmowy — warto go wymienić.
