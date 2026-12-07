@@ -391,7 +391,6 @@ fun NuvioProgrammeDetailScreen(
                         }
                     }
                 }
-                }
 
                     // 3. Pasek akcji
                     LazyRow(
