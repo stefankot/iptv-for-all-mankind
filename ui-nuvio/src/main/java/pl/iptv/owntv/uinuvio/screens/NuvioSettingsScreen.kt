@@ -55,6 +55,7 @@ import pl.iptv.owntv.uinuvio.ds.NuvioTextVariant
 import pl.iptv.owntv.uinuvio.ds.NuvioTone
 import pl.iptv.owntv.uinuvio.ds.NuvioTrailing
 import pl.iptv.owntv.uinuvio.engine.KeFreeChannels
+import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioStartDestination
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
@@ -80,6 +81,7 @@ fun NuvioSettingsScreen(
     vodMerger: VodSqlStreamMerger,
     db: OwnTVDatabase,
     metaResolver: NuvioProgrammeMetaResolver,
+    repo: NuvioEngineRepository? = null,
     onBack: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenClassicSettings: () -> Unit,
@@ -91,6 +93,8 @@ fun NuvioSettingsScreen(
     BackHandler(onBack = onBack)
 
     val prefs by stateStore.prefs.collectAsStateWithLifecycle()
+    val recentCountries by stateStore.recentCountries.collectAsStateWithLifecycle()
+    var countryCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var tidyView by remember { mutableStateOf(router.isTidyViewEnabled()) }
     var working by remember { mutableStateOf(false) }
     var countryOpen by remember { mutableStateOf(false) }
@@ -104,6 +108,10 @@ fun NuvioSettingsScreen(
 
     LaunchedEffect(refreshTick) {
         telemetry = readExtTelemetry(ctx, db, memoryRegulator)
+        if (repo != null) {
+            val srcs = repo.activeSources().map { it.id }
+            countryCounts = repo.loadCountryChannelCounts(srcs)
+        }
         if (refreshTick == 0) {
             delay(50L)
             runCatching { firstFocus.requestFocus() }
@@ -449,7 +457,10 @@ fun NuvioSettingsScreen(
         NuvioCountryPanel(
             preferredCountry = prefs.preferredCountry,
             onlyPreferred = prefs.onlyPreferredCountry,
+            channelCounts = countryCounts,
+            recentCountries = recentCountries,
             onSelectCountry = { code ->
+                stateStore.recordCountryPick(code)
                 stateStore.updatePrefs {
                     it.copy(
                         preferredCountry = code,

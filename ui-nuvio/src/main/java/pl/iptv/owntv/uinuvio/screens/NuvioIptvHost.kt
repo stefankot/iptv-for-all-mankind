@@ -55,12 +55,15 @@ import pl.iptv.owntv.uinuvio.ds.NuvioTextVariant
 import pl.iptv.owntv.uinuvio.ds.NuvioTheme
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
+import pl.iptv.owntv.uinuvio.engine.NuvioHabitEngine
 import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
 import pl.iptv.owntv.uinuvio.engine.NuvioRamGuard
 import pl.iptv.owntv.uinuvio.engine.NuvioRecentEntry
 import pl.iptv.owntv.uinuvio.engine.NuvioReminder
+import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
 import pl.iptv.owntv.uinuvio.engine.NuvioStartDestination
+import pl.iptv.owntv.uinuvio.engine.NuvioStartedShowAlert
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
 import tv.own.owntv.core.database.OwnTVDatabase
 import java.text.SimpleDateFormat
@@ -115,6 +118,8 @@ fun NuvioIptvHost(
     var detailReturnArchivePosMs by remember { mutableLongStateOf(0L) }
     var playerReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
     var activeReminder by remember { mutableStateOf<NuvioReminder?>(null) }
+    var activeStartAlert by remember { mutableStateOf<NuvioStartedShowAlert?>(null) }
+    val dismissedStartAlertKeys = remember { HashSet<String>() }
     var liveLaunchJob by remember { mutableStateOf<Job?>(null) }
     var archiveLaunchJob by remember { mutableStateOf<Job?>(null) }
     var drawnReported by remember { mutableStateOf(false) }
@@ -160,17 +165,23 @@ fun NuvioIptvHost(
             if (!isActive || dest != NuvioDest.PLAYER) return@launch
             val target = win?.channel ?: channel
             activeChannel = target
+            val nowPlay = System.currentTimeMillis()
             stateStore.recordRecent(
                 NuvioRecentEntry(
                     channelId = target.id,
                     programmeTitle = null,
                     startMs = null,
                     stopMs = null,
-                    watchedAtMs = System.currentTimeMillis(),
+                    watchedAtMs = nowPlay,
                     isArchive = false,
                 ),
             )
             bridge.playLive(target.id, zapList.map { it.id })
+            runCatching {
+                val livePr = repo.loadGuideRow(target, nowPlay - 300_000L, nowPlay + 300_000L, withDescription = false)
+                    .firstOrNull { it.isLiveAt(nowPlay) }
+                stateStore.recordHabitEvent(livePr?.title, target.id, nowPlay)
+            }
         }
     }
 
@@ -190,16 +201,18 @@ fun NuvioIptvHost(
             val url = win?.url ?: NuvioCatchupUrls.resolveUrl(router, targetCh, targetProg)
             activeChannel = targetCh
             activeArchiveProg = targetProg
+            val nowPlay = System.currentTimeMillis()
             stateStore.recordRecent(
                 NuvioRecentEntry(
                     channelId = targetCh.id,
                     programmeTitle = targetProg.title,
                     startMs = targetProg.startMs,
                     stopMs = targetProg.stopMs,
-                    watchedAtMs = System.currentTimeMillis(),
+                    watchedAtMs = nowPlay,
                     isArchive = true,
                 ),
             )
+            stateStore.recordHabitEvent(targetProg.title, targetCh.id, nowPlay)
             bridge.playCatchup(
                 channelId = targetCh.id,
                 programme = targetProg,
@@ -277,6 +290,45 @@ fun NuvioIptvHost(
                 activeReminder = null
             }
             delay(30_000L)
+        }
+    }
+
+    // Wykrywanie startu nowego odcinka/wydania ulubionego lub nawykowego programu (dialog D-pad).
+    LaunchedEffect(prefs.remindersEnabled) {
+        if (!prefs.remindersEnabled) {
+            activeStartAlert = null
+            return@LaunchedEffect
+        }
+        delay(8_000L)
+        while (true) {
+            val now = System.currentTimeMillis()
+            val followed = stateStore.followedShows.value
+            val habits = NuvioHabitEngine.scoreForWindow(stateStore.habitEvents.value, now)
+            val watchLog = stateStore.watchRecords.value
+            val probeTitles = (followed.map { it.title } + habits.map { it.title })
+                .distinctBy { NuvioShowIdentity.normalizeTitle(it) }
+                .take(10)
+            if (probeTitles.isNotEmpty() && activeStartAlert == null && !showExitPrompt) {
+                val liveAirings = ArrayList<Pair<NuvioChannel, NuvioProgramme>>()
+                for (title in probeTitles) {
+                    val hits = runCatching {
+                        repo.searchProgrammesFts(title, now - 12 * 60_000L, now + 60_000L, limit = 4)
+                    }.getOrDefault(emptyList())
+                    hits.filter { (_, pr) -> pr.isLiveAt(now) }.forEach { liveAirings.add(it) }
+                }
+                val alert = NuvioHabitEngine.findNewlyStartedAlert(
+                    followedShows = followed,
+                    habits = habits,
+                    liveAirings = liveAirings,
+                    watchRecords = watchLog,
+                    nowMs = now,
+                    dismissedKeys = dismissedStartAlertKeys,
+                )
+                if (alert != null && (dest != NuvioDest.PLAYER || activeChannel?.id != alert.channel.id)) {
+                    activeStartAlert = alert
+                }
+            }
+            delay(60_000L)
         }
     }
 
@@ -461,6 +513,7 @@ fun NuvioIptvHost(
                     vodMerger = vodMerger,
                     db = db,
                     metaResolver = metaResolver,
+                    repo = repo,
                     onBack = { dest = NuvioDest.GUIDE },
                     onOpenSources = onOpenClassicSources,
                     onOpenClassicSettings = onOpenClassicSettings,
@@ -540,6 +593,29 @@ fun NuvioIptvHost(
                     secondaryLabel = stringResource(R.string.nuvio_exit_cancel),
                     onSecondary = { showExitPrompt = false },
                     primaryFocusOnOpen = false,
+                )
+            }
+            activeStartAlert?.let { alert ->
+                val tFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+                NuvioDialogOverlay(
+                    title = stringResource(R.string.nuvio_habit_dialog_title),
+                    body = "${alert.programme.title} (${alert.reason})\n${alert.channel.displayName} · ${tFmt.format(Date(alert.programme.startMs))}",
+                    onDismiss = {
+                        dismissedStartAlertKeys.add(alert.alertKey)
+                        activeStartAlert = null
+                    },
+                    primaryLabel = stringResource(R.string.nuvio_habit_dialog_switch),
+                    onPrimary = {
+                        dismissedStartAlertKeys.add(alert.alertKey)
+                        activeStartAlert = null
+                        launchLive(alert.channel)
+                    },
+                    secondaryLabel = stringResource(R.string.nuvio_habit_dialog_dismiss),
+                    onSecondary = {
+                        dismissedStartAlertKeys.add(alert.alertKey)
+                        activeStartAlert = null
+                    },
+                    primaryFocusOnOpen = true,
                 )
             }
             activeReminder?.let { rem ->

@@ -202,6 +202,16 @@ data class NuvioReturnFocus(
     val screenTag: String = "GUIDE",
 )
 
+@Immutable
+data class NuvioHabitEvent(
+    val showKey: String,
+    val title: String,
+    val channelId: Long,
+    val dayOfWeek: Int,
+    val minuteOfDay: Int,
+    val watchedAtMs: Long,
+)
+
 /** Ekstrakcja znacznikow dostepnosci S/AD/SL oraz oczyszczanie HTML/spoilerow sportowych. */
 object NuvioProgrammeDecorators {
     private val TAG_SUBS = Regex("""(\[S\]|\(S\)|\bsubtitles\b|\bnapisy\b|\bCC\b)""", RegexOption.IGNORE_CASE)

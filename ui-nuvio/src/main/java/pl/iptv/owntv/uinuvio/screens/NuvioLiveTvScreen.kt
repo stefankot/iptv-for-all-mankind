@@ -93,9 +93,11 @@ import pl.iptv.owntv.uinuvio.ds.nuvioFocusLook
 import pl.iptv.owntv.uinuvio.ds.nuvioOk
 import pl.iptv.owntv.uinuvio.engine.NuvioAiringKind
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
+import pl.iptv.owntv.uinuvio.engine.NuvioCountryDetector
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioEpgCategories
 import pl.iptv.owntv.uinuvio.engine.NuvioEpgCategory
+import pl.iptv.owntv.uinuvio.engine.NuvioHabitEngine
 import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
 import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
@@ -172,9 +174,12 @@ fun NuvioLiveTvScreen(
     val followedShows by stateStore.followedShows.collectAsStateWithLifecycle()
     val resumes by stateStore.resumes.collectAsStateWithLifecycle()
     val recents by stateStore.recents.collectAsStateWithLifecycle()
+    val habitEvents by stateStore.habitEvents.collectAsStateWithLifecycle()
+    val recentCountries by stateStore.recentCountries.collectAsStateWithLifecycle()
 
     var sourceIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     var epgCategories by remember { mutableStateOf<List<NuvioEpgCategory>>(emptyList()) }
+    var countryCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var pendingFilterId by remember { mutableLongStateOf(stateStore.selectedGuideFilterId) }
     var activeFilterId by remember { mutableLongStateOf(stateStore.selectedGuideFilterId) }
     var dayOffset by remember { mutableIntStateOf(0) }
@@ -326,6 +331,7 @@ fun NuvioLiveTvScreen(
             pendingFilterId = FILTER_CONTINUE
             activeFilterId = FILTER_CONTINUE
         }
+        countryCounts = repo.loadCountryChannelCounts(srcs)
     }
 
     // Dedykowany pasek „Ulubione”: najpierw Live, potem nowe nieobejrzane z archiwum, dalej wszystkie pozostale ulubione (bez odcinkow na filmach!).
@@ -450,8 +456,8 @@ fun NuvioLiveTvScreen(
         }
     }
 
-    // Dedykowany pasek „Ostatnie”: historia ogladania programow z wykrywaniem nowych odcinkow i nowych wydan cyklicznych.
-    LaunchedEffect(resumes, recents, watchRecords, sourceIds) {
+    // Dedykowany pasek „Ostatnie”: nawyk czasowy jako #1 + podbicie ulubionych za <=15 min + historia ogladania.
+    LaunchedEffect(resumes, recents, watchRecords, habitEvents, followedShows, sourceIds, nowMsTick / 300_000L) {
         if (sourceIds.isEmpty()) {
             continueRailTiles = emptyList()
             loadingContinue = false
@@ -462,7 +468,87 @@ fun NuvioLiveTvScreen(
         val seenChannelStart = HashSet<Pair<Long, Long>>()
         val seenChannelTitle = HashSet<Pair<Long, String>>()
         val seenShowForNewCheck = HashSet<String>()
-        val built = ArrayList<NuvioTile>(18)
+        val built = ArrayList<NuvioTile>(20)
+
+        // 1. Nauka nawykow czasowych: program ogladany zwykle o tej porze dnia -> na pierwsza pozycje (#1) w Ostatnie!
+        val topHabit = NuvioHabitEngine.scoreForWindow(habitEvents, nowMs).firstOrNull()
+        if (topHabit != null) {
+            val habitHits = repo.searchProgrammesFts(
+                query = topHabit.title,
+                fromMs = nowMs - 4 * 3_600_000L,
+                toMs = nowMs + 60 * 60_000L,
+                limit = 8,
+            ).filter { (_, pr) -> NuvioShowIdentity.normalizeTitle(pr.title) == topHabit.showKey }
+            val pickedHabit = habitHits.firstOrNull { (_, pr) -> pr.isLiveAt(nowMs) }
+                ?: habitHits.firstOrNull { (ch, pr) -> ch.catchup && pr.isPastAt(nowMs) }
+                ?: habitHits.firstOrNull { (_, pr) -> pr.startMs > nowMs }
+            val habitCh = pickedHabit?.first ?: repo.getChannel(topHabit.channelId)
+            val habitPr = pickedHabit?.second ?: habitCh?.let { ch ->
+                val row = repo.loadGuideRow(ch, nowMs - 3_600_000L, nowMs + 2 * 3_600_000L, withDescription = false)
+                row.firstOrNull { NuvioShowIdentity.normalizeTitle(it.title) == topHabit.showKey }
+                    ?: row.firstOrNull { it.isLiveAt(nowMs) }
+            }
+            if (habitCh != null && habitPr != null) {
+                val isLive = habitPr.isLiveAt(nowMs)
+                val isArch = !isLive && habitPr.isPastAt(nowMs) && habitCh.catchup
+                val isCyclic = NuvioEpgCategories.isCyclicNews(habitPr.title, habitPr.category)
+                val isMov = NuvioEpgCategories.isMovie(habitPr.title, habitPr.category, habitPr.description)
+                val extraTag = when {
+                    isLive && isCyclic -> newEditionBadge
+                    isArch && isCyclic -> newEditionBadge
+                    isArch && !isMov -> newEpBadge
+                    !isLive && habitPr.startMs > nowMs -> "Za ${((habitPr.startMs - nowMs + 59_999L) / 60_000L).coerceAtLeast(1)} min"
+                    else -> null
+                }
+                seenChannelStart.add(habitCh.id to habitPr.startMs)
+                seenChannelTitle.add(habitCh.id to topHabit.showKey)
+                built.add(
+                    NuvioTile(
+                        channel = habitCh,
+                        programme = habitPr,
+                        mark = when {
+                            isLive -> NuvioTileMark.LIVE
+                            isArch -> NuvioTileMark.ARCHIVE
+                            else -> NuvioTileMark.SOON
+                        },
+                        progress = if (isLive) habitPr.progressAt(nowMs) else null,
+                        series = !isMov && !isCyclic && habitPr.episodeLabel != null,
+                        extra = extraTag,
+                        resolvedImageUrl = coverResolver.cachedCoverOrNull(habitPr) ?: habitPr.imageUrl,
+                    ),
+                )
+            }
+        }
+
+        // 2. Podbicie ulubionych zaczynajacych sie w ciagu najblizszych 15 minut.
+        if (followedShows.isNotEmpty()) {
+            val upcomingCandidates = ArrayList<Pair<NuvioChannel, NuvioProgramme>>()
+            for (show in followedShows.take(8)) {
+                val hits = repo.searchProgrammesFts(
+                    query = show.title,
+                    fromMs = nowMs,
+                    toMs = nowMs + 16 * 60_000L,
+                    limit = 4,
+                )
+                upcomingCandidates.addAll(hits)
+            }
+            val within15 = NuvioHabitEngine.findUpcomingFavoritesWithin15Min(followedShows, upcomingCandidates, nowMs)
+            for (up in within15) {
+                val sk = NuvioShowIdentity.normalizeTitle(up.programme.title)
+                if (!seenChannelStart.add(up.channel.id to up.programme.startMs)) continue
+                if (sk.isNotEmpty()) seenChannelTitle.add(up.channel.id to sk)
+                built.add(
+                    NuvioTile(
+                        channel = up.channel,
+                        programme = up.programme,
+                        mark = NuvioTileMark.SOON,
+                        series = false,
+                        extra = "Za ${up.minutesUntilStart} min",
+                        resolvedImageUrl = coverResolver.cachedCoverOrNull(up.programme) ?: up.programme.imageUrl,
+                    ),
+                )
+            }
+        }
 
         suspend fun buildHistoryTile(
             ch: NuvioChannel,
@@ -1117,8 +1203,15 @@ fun NuvioLiveTvScreen(
                 }
                 item {
                     val countrySelected = !prefs.preferredCountry.equals("ALL", ignoreCase = true)
-                    val cLabel = if (countrySelected) stringResource(R.string.nuvio_filter_country_val, prefs.preferredCountry)
-                    else stringResource(R.string.nuvio_filter_country)
+                    val cLabel = if (countrySelected) {
+                        val canon = NuvioCountryDetector.canonicalCode(prefs.preferredCountry)
+                        val plName = Locale("", canon).getDisplayCountry(Locale("pl"))
+                            .takeIf { it.isNotBlank() && !it.equals(canon, true) } ?: canon
+                        val cnt = countryCounts[canon]
+                        if (cnt != null && cnt > 0) "$plName ($cnt)" else plName
+                    } else {
+                        stringResource(R.string.nuvio_filter_country)
+                    }
                     NuvioButton(
                         label = cLabel,
                         icon = "globe",
@@ -1303,7 +1396,10 @@ fun NuvioLiveTvScreen(
             NuvioCountryPanel(
                 preferredCountry = prefs.preferredCountry,
                 onlyPreferred = prefs.onlyPreferredCountry,
+                channelCounts = countryCounts,
+                recentCountries = recentCountries,
                 onSelectCountry = { code ->
+                    stateStore.recordCountryPick(code)
                     stateStore.updatePrefs {
                         it.copy(
                             preferredCountry = code,

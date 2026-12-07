@@ -63,6 +63,12 @@ class NuvioStateStore(
     private val _reminders = MutableStateFlow<List<NuvioReminder>>(emptyList())
     val reminders: StateFlow<List<NuvioReminder>> = _reminders.asStateFlow()
 
+    private val _habitEvents = MutableStateFlow<List<NuvioHabitEvent>>(emptyList())
+    val habitEvents: StateFlow<List<NuvioHabitEvent>> = _habitEvents.asStateFlow()
+
+    private val _recentCountries = MutableStateFlow<List<String>>(emptyList())
+    val recentCountries: StateFlow<List<String>> = _recentCountries.asStateFlow()
+
     private val _lastSearchQuery = MutableStateFlow(prefsSp.getString("last_search_query", "") ?: "")
     val lastSearchQuery: StateFlow<String> = _lastSearchQuery.asStateFlow()
 
@@ -121,6 +127,8 @@ class NuvioStateStore(
             _dismissedAutoFollow.value = readStringList("dismissed_follow.json").toSet()
             _watchRecords.value = readWatchRecords()
             _reminders.value = readReminders()
+            _habitEvents.value = readHabitEvents()
+            _recentCountries.value = readStringList("recent_countries.json").map { NuvioCountryDetector.canonicalCode(it) }.distinct()
             readCatchupDepth()
             loaded = true
         }
@@ -222,6 +230,48 @@ class NuvioStateStore(
             }).take(MAX_RECENTS)
             _recents.value = next
             writeRecents(next)
+        }
+    }
+
+    fun recordHabitEvent(
+        title: String?,
+        channelId: Long,
+        watchedAtMs: Long = System.currentTimeMillis(),
+    ) {
+        ensureLoaded()
+        if (_prefs.value.guestMode) return
+        val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val showKey = NuvioShowIdentity.normalizeTitle(cleanTitle)
+        if (showKey.isEmpty()) return
+        val (dow, mod) = NuvioHabitEngine.dayTimeParts(watchedAtMs)
+        synchronized(lock) {
+            val dup = _habitEvents.value.firstOrNull {
+                it.showKey == showKey && kotlin.math.abs(watchedAtMs - it.watchedAtMs) < 20 * 60_000L
+            }
+            if (dup != null) return
+            val ev = NuvioHabitEvent(
+                showKey = showKey,
+                title = NuvioShowIdentity.showDisplayTitle(cleanTitle),
+                channelId = channelId,
+                dayOfWeek = dow,
+                minuteOfDay = mod,
+                watchedAtMs = watchedAtMs,
+            )
+            val next = (listOf(ev) + _habitEvents.value).take(MAX_HABIT_EVENTS)
+            _habitEvents.value = next
+            writeHabitEvents(next)
+        }
+    }
+
+    fun recordCountryPick(code: String) {
+        ensureLoaded()
+        if (code.equals("ALL", ignoreCase = true)) return
+        val canon = NuvioCountryDetector.canonicalCode(code)
+        if (canon.isBlank()) return
+        synchronized(lock) {
+            val next = (listOf(canon) + _recentCountries.value.filterNot { it.equals(canon, true) }).take(16)
+            _recentCountries.value = next
+            writeStringList("recent_countries.json", next)
         }
     }
 
@@ -964,6 +1014,40 @@ class NuvioStateStore(
         safeWriteText("reminders.json", arr.toString())
     }
 
+    private fun readHabitEvents(): List<NuvioHabitEvent> {
+        val txt = safeReadText("habit_log.json") ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(txt)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val sk = o.optString("sk").takeIf { it.isNotBlank() } ?: continue
+                    add(
+                        NuvioHabitEvent(
+                            showKey = sk,
+                            title = o.optString("t"),
+                            channelId = o.optLong("cid"),
+                            dayOfWeek = o.optInt("dow"),
+                            minuteOfDay = o.optInt("mod"),
+                            watchedAtMs = o.optLong("at"),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeHabitEvents(list: List<NuvioHabitEvent>) {
+        val arr = JSONArray()
+        list.forEach { e ->
+            arr.put(
+                JSONObject().put("sk", e.showKey).put("t", e.title).put("cid", e.channelId)
+                    .put("dow", e.dayOfWeek).put("mod", e.minuteOfDay).put("at", e.watchedAtMs),
+            )
+        }
+        safeWriteText("habit_log.json", arr.toString())
+    }
+
     companion object {
         private const val TAG = "ForkNuvioStore"
         private const val SP_PREFS = "nuvio_ui_prefs"
@@ -976,5 +1060,6 @@ class NuvioStateStore(
         private const val MAX_FOLLOWED_SHOWS = 60
         private const val MAX_WATCH_LOG = 200
         private const val MAX_REMINDERS = 40
+        private const val MAX_HABIT_EVENTS = 400
     }
 }

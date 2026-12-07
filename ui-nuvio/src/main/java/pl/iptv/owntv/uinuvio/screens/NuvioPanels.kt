@@ -51,6 +51,7 @@ import pl.iptv.owntv.uinuvio.ds.nuvioPanelTrap
 import pl.iptv.owntv.uinuvio.engine.NuvioAiring
 import pl.iptv.owntv.uinuvio.engine.NuvioCategory
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
+import pl.iptv.owntv.uinuvio.engine.NuvioCountryDetector
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioMyListEntry
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
@@ -613,6 +614,8 @@ fun NuvioTrackPickerPanel(
 fun NuvioCountryPanel(
     preferredCountry: String,
     onlyPreferred: Boolean,
+    channelCounts: Map<String, Int> = emptyMap(),
+    recentCountries: List<String> = emptyList(),
     onSelectCountry: (String) -> Unit,
     onToggleOnly: () -> Unit,
     onDismiss: () -> Unit,
@@ -620,20 +623,47 @@ fun NuvioCountryPanel(
     val p = NuvioColor
     BackHandler(onBack = onDismiss)
     val firstFocus = remember { FocusRequester() }
+    var showAllWorld by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(50L)
         runCatching { firstFocus.requestFocus() }
     }
-    val countries = remember {
-        listOf(
-            "ALL" to R.string.nuvio_country_all,
-            "PL" to R.string.nuvio_country_pl,
-            "UK" to R.string.nuvio_country_uk,
-            "US" to R.string.nuvio_country_us,
-            "DE" to R.string.nuvio_country_de,
-            "FR" to R.string.nuvio_country_fr,
-        )
+    val plLocale = remember { Locale("pl") }
+    fun countryDisplayName(code: String): String {
+        val canon = NuvioCountryDetector.canonicalCode(code)
+        val raw = Locale("", canon).getDisplayCountry(plLocale).takeIf { it.isNotBlank() && !it.equals(canon, true) }
+        return raw ?: canon
     }
+
+    val starterList = remember(recentCountries, channelCounts) {
+        val defaults = listOf("PL", "GB", "US", "DE", "FR")
+        val popularWithChannels = channelCounts.entries
+            .filter { it.key != "ALL" && it.value > 0 }
+            .sortedByDescending { it.value }
+            .map { it.key }
+        val orderedCodes = LinkedHashSet<String>()
+        recentCountries.forEach { orderedCodes.add(NuvioCountryDetector.canonicalCode(it)) }
+        val activeCanon = NuvioCountryDetector.canonicalCode(preferredCountry)
+        if (!activeCanon.equals("ALL", true) && activeCanon.length == 2) orderedCodes.add(activeCanon)
+        popularWithChannels.take(5).forEach { orderedCodes.add(it) }
+        defaults.forEach { orderedCodes.add(it) }
+        listOf("ALL") + orderedCodes.toList()
+    }
+
+    val fullWorldList = remember(starterList, channelCounts) {
+        val allIso = Locale.getISOCountries().map { it.uppercase(Locale.ROOT) }
+        val rest = allIso
+            .filter { it !in starterList }
+            .sortedWith(
+                compareByDescending<String> { channelCounts[it] ?: 0 }
+                    .thenBy { countryDisplayName(it).lowercase(plLocale) },
+            )
+        starterList + rest
+    }
+
+    val displayedCodes = if (showAllWorld) fullWorldList else starterList
+    val canonicalSelected = if (preferredCountry.equals("ALL", true)) "ALL" else NuvioCountryDetector.canonicalCode(preferredCountry)
+    val recentSet = remember(recentCountries) { recentCountries.map { NuvioCountryDetector.canonicalCode(it) }.toSet() }
 
     Box(
         Modifier
@@ -656,18 +686,36 @@ fun NuvioCountryPanel(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
             ) {
-                itemsIndexed(countries, key = { _, pair -> pair.first }) { idx, (code, resId) ->
-                    val selected = preferredCountry.equals(code, ignoreCase = true)
+                itemsIndexed(displayedCodes, key = { _, code -> code }) { idx, code ->
+                    val isAll = code == "ALL"
+                    val selected = canonicalSelected.equals(code, ignoreCase = true)
+                    val label = if (isAll) stringResource(R.string.nuvio_country_all) else countryDisplayName(code)
+                    val cnt = channelCounts[code] ?: 0
+                    val countText = stringResource(R.string.nuvio_country_channels_count, cnt)
+                    val sup = if (!isAll && code in recentSet) stringResource(R.string.nuvio_country_recent) else null
                     NuvioListRow(
-                        label = stringResource(resId),
+                        label = label,
+                        supporting = sup,
+                        count = countText,
                         selected = selected,
                         trailing = if (selected) NuvioTrailing.Check else NuvioTrailing.None,
-                        focusRequester = if (selected || (idx == 0 && countries.none { it.first.equals(preferredCountry, true) })) firstFocus else null,
+                        focusRequester = if (selected || (idx == 0 && displayedCodes.none { it.equals(canonicalSelected, true) })) firstFocus else null,
                         onClick = {
                             onSelectCountry(code)
-                            if (code == "ALL") onDismiss()
+                            if (isAll) onDismiss()
                         },
                     )
+                }
+                if (!showAllWorld) {
+                    val extraCount = (fullWorldList.size - starterList.size).coerceAtLeast(1)
+                    item {
+                        NuvioListRow(
+                            label = stringResource(R.string.nuvio_country_more, extraCount),
+                            icon = "globe",
+                            trailing = NuvioTrailing.Chevron,
+                            onClick = { showAllWorld = true },
+                        )
+                    }
                 }
                 if (!preferredCountry.equals("ALL", ignoreCase = true)) {
                     item { NuvioDivider() }

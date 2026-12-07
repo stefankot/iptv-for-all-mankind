@@ -150,14 +150,20 @@ object NuvioChannelNames {
 }
 
 object NuvioCountryDetector {
-    private val SUPPORTED = setOf("PL", "UK", "US", "DE", "FR", "ES", "IT", "NL", "BE", "RU", "UA")
+    private val ISO_SET = Locale.getISOCountries().toHashSet() + setOf("UK")
     private val HEAD_TAG = Regex("""(?:^|[\s|:·•\[(\-])([A-Z]{2})(?:[\s|:·•\])\-]|$)""")
+    private val TAG_BOUNDARY = Regex("""(^|[\s|:\-\[\(])([A-Z]{2})([\s|:\-\]\)]|$)""")
+
+    fun canonicalCode(code: String): String {
+        val up = code.trim().uppercase(Locale.ROOT)
+        return if (up == "UK") "GB" else up
+    }
 
     fun detect(channelName: String, categoryName: String? = null): String? {
         val cat = categoryName.orEmpty().uppercase(Locale.ROOT)
         when {
             cat.contains("POLAND") || cat.contains("POLSK") -> return "PL"
-            cat.contains("UNITED KINGDOM") || cat.contains("UK ") || cat.contains("|UK|") -> return "UK"
+            cat.contains("UNITED KINGDOM") || cat.contains("UK ") || cat.contains("|UK|") || cat.contains("BRIT") -> return "GB"
             cat.contains("USA") || cat.contains("|US|") -> return "US"
             cat.contains("GERMAN") || cat.contains("DEUTSCH") || cat.contains("|DE|") -> return "DE"
             cat.contains("FRANC") || cat.contains("|FR|") -> return "FR"
@@ -165,24 +171,35 @@ object NuvioCountryDetector {
         val combined = "$cat ${channelName.uppercase(Locale.ROOT)}"
         HEAD_TAG.findAll(combined).forEach { m ->
             val code = m.groupValues[1]
-            if (code in SUPPORTED) return code
+            if (code in ISO_SET) return canonicalCode(code)
         }
         return null
     }
 
     fun matchesCategoryName(categoryName: String, countryCode: String): Boolean {
+        val rawCode = countryCode.trim().uppercase(Locale.ROOT)
+        if (rawCode == "ALL" || rawCode.isEmpty()) return true
+        val canon = canonicalCode(rawCode)
         val u = categoryName.trim().uppercase(Locale.ROOT)
-        return when (countryCode.uppercase(Locale.ROOT)) {
-            "ALL" -> true
-            "PL" -> u.contains("POLAND") || u.contains("POLSK") ||
-                Regex("""(^|[\s|:\-\[\(])PL([\s|:\-\]\)]|$)""").containsMatchIn(u)
-            "UK" -> u.contains("UNITED KINGDOM") || u.contains("UK") || u.contains("BRIT")
-            "US" -> u.contains("USA") || Regex("""(^|[\s|:\-\[\(])US([\s|:\-\]\)]|$)""").containsMatchIn(u)
-            "DE" -> u.contains("GERMAN") || u.contains("DEUTSCH") ||
-                Regex("""(^|[\s|:\-\[\(])DE([\s|:\-\]\)]|$)""").containsMatchIn(u)
-            "FR" -> u.contains("FRANC") ||
-                Regex("""(^|[\s|:\-\[\(])FR([\s|:\-\]\)]|$)""").containsMatchIn(u)
-            else -> true
+        if (when (canon) {
+                "PL" -> u.contains("POLAND") || u.contains("POLSK")
+                "GB" -> u.contains("UNITED KINGDOM") || u.contains("BRIT") || u.contains("UK")
+                "US" -> u.contains("USA") || u.contains("UNITED STATES")
+                "DE" -> u.contains("GERMAN") || u.contains("DEUTSCH") || u.contains("NIEMC")
+                "FR" -> u.contains("FRANC")
+                else -> {
+                    val enName = Locale("", canon).getDisplayCountry(Locale.ENGLISH).uppercase(Locale.ROOT)
+                    val plName = Locale("", canon).getDisplayCountry(Locale("pl")).uppercase(Locale.ROOT)
+                    (enName.length >= 3 && u.contains(enName)) || (plName.length >= 3 && u.contains(plName))
+                }
+            }
+        ) {
+            return true
         }
+        TAG_BOUNDARY.findAll(u).forEach { m ->
+            val found = canonicalCode(m.groupValues[2])
+            if (found == canon) return true
+        }
+        return false
     }
 }

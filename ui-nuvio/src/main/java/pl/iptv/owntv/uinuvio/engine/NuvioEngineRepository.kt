@@ -317,6 +317,36 @@ class NuvioEngineRepository(
         finalOut.take(limit)
     }
 
+    suspend fun loadCountryChannelCounts(sourceIds: List<Long>): Map<String, Int> = withContext(Dispatchers.IO) {
+        if (sourceIds.isEmpty()) return@withContext emptyMap()
+        val counts = HashMap<String, Int>(64)
+        var total = 0
+        val ids = sourceIds.joinToString(",")
+        db.useReaderConnection { conn ->
+            conn.usePrepared(
+                """
+                SELECT t.name, c.name
+                FROM channels t
+                LEFT JOIN categories c ON c.id = t.categoryId
+                WHERE t.sourceId IN ($ids)
+                """.trimIndent(),
+            ) { stmt ->
+                while (stmt.step()) {
+                    total++
+                    val chName = stmt.getText(0)
+                    val catName = if (stmt.isNull(1)) null else stmt.getText(1)
+                    val detected = NuvioCountryDetector.detect(chName, catName)
+                    if (detected != null) {
+                        val canon = NuvioCountryDetector.canonicalCode(detected)
+                        counts[canon] = (counts[canon] ?: 0) + 1
+                    }
+                }
+            }
+        }
+        counts["ALL"] = total
+        counts
+    }
+
     suspend fun loadChannelsWindow(
         sourceIds: List<Long>,
         categoryId: Long? = null,

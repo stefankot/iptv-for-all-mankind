@@ -82,8 +82,10 @@ fun Modifier.nuvioOk(
                         downAt = SystemClock.uptimeMillis()
                         longFired = false
                     }
-                    if (onLongClick != null && !longFired && downAt > 0L &&
-                        SystemClock.uptimeMillis() - downAt >= NuvioMotion.LongPress
+                    if (onLongClick != null && !longFired && (
+                        ev.nativeKeyEvent.isLongPress ||
+                            (downAt > 0L && SystemClock.uptimeMillis() - downAt >= NuvioMotion.LongPress)
+                        )
                     ) {
                         longFired = true
                         onLongClick()

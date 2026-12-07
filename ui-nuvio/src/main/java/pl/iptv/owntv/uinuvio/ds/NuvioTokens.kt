@@ -305,7 +305,7 @@ object NuvioMotion {
     const val DurFocus = 200
     const val DurScroll = 320
     const val DurBg = 500
-    const val LongPress = 520L
+    const val LongPress = 400L
     val Ease = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1.0f)
 }
 
