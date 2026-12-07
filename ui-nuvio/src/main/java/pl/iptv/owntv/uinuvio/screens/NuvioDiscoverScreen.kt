@@ -1,5 +1,6 @@
 package pl.iptv.owntv.uinuvio.screens
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import pl.iptv.owntv.ext.automation.ExtUiBenchBus
 import pl.iptv.owntv.uinuvio.R
 import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
 import pl.iptv.owntv.uinuvio.ds.NuvioButton
@@ -152,41 +154,39 @@ fun NuvioDiscoverScreen(
     val nowMs = System.currentTimeMillis()
     val plLocale = remember { Locale("pl") }
 
-    // Zbiorczy loader katalogu EPG (KE) + ujednoliconej historii oglądania (Obejrzane).
+    // Natychmiastowy fokus po wejsciu (budzet <= 600ms w PROMPT-UX-JMGO).
+    LaunchedEffect(Unit) {
+        delay(30L)
+        runCatching { filtersFocus.requestFocus() }
+    }
+
+    // Leniwe ladowanie liczby kanalow per kraj tylko przy otwarciu panelu krajow.
+    LaunchedEffect(countryPickerOpen) {
+        if (countryPickerOpen && countryCounts.isEmpty()) {
+            val srcs = repo.activeSources().map { it.id }
+            countryCounts = runCatching { repo.loadCountryChannelCounts(srcs) }.getOrDefault(emptyMap())
+        }
+    }
+
+    // Szybki zbiorczy loader katalogu EPG (pojedyncze indeksowane zapytanie + 60s cache) + historia Obejrzane.
     LaunchedEffect(refreshTick, resumes.size, recents.size, watchRecords.size) {
         val hadData = catalogPool.isNotEmpty() || historyPool.isNotEmpty()
         if (!hadData) loading = true
+        val t0 = SystemClock.elapsedRealtime()
 
         val sources = repo.activeSources().map { it.id }
         val loaded = withContext(Dispatchers.IO) {
             if (sources.isEmpty()) {
-                return@withContext Triple(emptyList<DiscoverItem>(), emptyList<DiscoverItem>(), emptyMap<String, Int>())
+                return@withContext emptyList<DiscoverItem>() to emptyList<DiscoverItem>()
             }
             val now = System.currentTimeMillis()
-            val counts = runCatching { repo.loadCountryChannelCounts(sources) }.getOrDefault(emptyMap())
-            val channels = repo.loadChannelsWindow(
-                sourceIds = sources,
-                limit = 64,
-                respectDisabledCategories = false,
-            )
-
             fun isArchivable(ch: NuvioChannel, pr: NuvioProgramme): Boolean {
                 if (!ch.catchup || !pr.isPastAt(now)) return false
                 val days = stateStore.getCatchupDepthDays(ch.sourceId) ?: ch.catchupDays.coerceAtLeast(7)
                 return days > 0 && (now - pr.startMs) <= days * 86_400_000L
             }
 
-            val rawPairs = ArrayList<Pair<NuvioChannel, NuvioProgramme>>(180)
-            for (ch in channels.take(28)) {
-                val rows = repo.loadGuideRow(ch, now - 6 * 3_600_000L, now + 6 * 3_600_000L, withDescription = true)
-                rows.filter { it.isLiveAt(now) || isArchivable(ch, it) }
-                    .forEach { rawPairs.add(ch to it) }
-            }
-            repo.loadEveningProgrammes(sources, now, limit = 24).forEach { rawPairs.add(it) }
-            listOf("film", "serial", "dokument", "sport", "komedia", "kryminał", "informacj").forEach { kw ->
-                repo.loadEpgGenreSample(sources, kw, now, limit = 18).forEach { rawPairs.add(it) }
-            }
-
+            val rawPairs = repo.loadDiscoverFastCatalog(sources, now, limit = 140)
             val watchByKey = watchRecords.associateBy { it.key }
             val byShowKey = LinkedHashMap<String, DiscoverItem>(rawPairs.size)
             for ((ch, pr) in rawPairs) {
@@ -306,16 +306,16 @@ fun NuvioDiscoverScreen(
                 )
             }
 
-            Triple(
-                byShowKey.values.toList(),
-                histMap.values.sortedByDescending { it.sortTimestampMs },
-                counts,
-            )
+            byShowKey.values.toList() to histMap.values.sortedByDescending { it.sortTimestampMs }
         }
 
         catalogPool = loaded.first
         historyPool = loaded.second
-        countryCounts = loaded.third
+        ExtUiBenchBus.recordMetric(
+            "discover_load_ms",
+            SystemClock.elapsedRealtime() - t0,
+            "catalog=${loaded.first.size} hist=${loaded.second.size}",
+        )
         pendingReturnKey = stateStore.consumeReturnFocus("DISCOVER")?.let { rf ->
             "${rf.channelId}|${rf.programmeStartMs}"
         }

@@ -3299,11 +3299,9 @@ class LivePreviewEngine(
             // No FLAG_DETECT_ACCESS_UNITS: it makes the H.264 reader split pictures itself, which hands
             // the decoder frames with repeated timestamps; MediaTek (c2.mtk.avc) and V4L2 (c2.v4l2.avc)
             // decoders then show a few frames and freeze while the sound plays on. HEVC is not affected.
-            // Fast first frame (matching NuvioFork LiveTvPreview / LiveTvTsFlags): many broadcast restreams
-            // send H.264 with rare IDR frames and frequent recovery-point I-frames; allowing non-IDR
-            // keyframes avoids waiting several seconds before decoding the first picture.
-            // Keep FLAG_DETECT_ACCESS_UNITS disabled (MediaTek/V4L2 H.264 timestamp repeat freeze).
-            val tsFlags = androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+            // Not FLAG_ALLOW_NON_IDR_KEYFRAMES either: a feed with no IDR never renders a first frame, and
+            // on MStar hardware decoders (JMGO) non-IDR frames stall 12s until watchdog handoff.
+            val tsFlags = 0
             val cc1 = androidx.media3.common.Format.Builder()
                 .setSampleMimeType(androidx.media3.common.MimeTypes.APPLICATION_CEA608)
                 .setAccessibilityChannel(1) // CC1 — the standard primary caption channel
@@ -3322,7 +3320,6 @@ class LivePreviewEngine(
                 // Read per playlist load, so the setting needs no cache reset.
                 .setPlaylistParserFactory(SdrVariants.ParserFactory { preferSdr })
                 .setExtractorFactory(DefaultHlsExtractorFactory(tsFlags, true))
-                .setAllowChunklessPreparation(true)
                 // Media3 defaults this to zero, which it documents as an *infinite* timeout: a rendition
                 // whose chunk can't be timestamp-aligned with the primary one parks its loading thread in
                 // an unbounded wait(), so that track never produces a sample and the player sits in
@@ -3412,21 +3409,21 @@ class LivePreviewEngine(
     }
 
     /**
-     * Guide previews stay muted until promoted to full screen; start them on a 500 ms first-frame
-     * threshold while keeping the 2 s socket idle window (`max - min == 2 s`) required by raw TS.
+     * Keep identical min/max buffer bounds between muted preview and unmuted full-screen promotion so
+     * promoting a previewed channel NEVER tears down and rebuilds ExoPlayer, while using a 500 ms start
+     * threshold when pre-roll is Off for fast TTFF.
      */
     private fun wantedLoadControl(): LiveBuffer.LoadControlMs {
         val secs = effectiveLiveBufferSecs()
         val preroll = effectivePrerollSecs()
-        return if (muted && secs == null && preroll == 0) {
-            LiveBuffer.LoadControlMs(
-                minBufferMs = 2_000,
-                maxBufferMs = 4_000,
+        val base = LiveBuffer.loadControlFor(secs, preroll)
+        return if (preroll == 0) {
+            base.copy(
                 bufferForPlaybackMs = 500,
-                bufferForPlaybackAfterRebufferMs = 1_000,
+                bufferForPlaybackAfterRebufferMs = 1_500,
             )
         } else {
-            LiveBuffer.loadControlFor(secs, preroll)
+            base
         }
     }
 

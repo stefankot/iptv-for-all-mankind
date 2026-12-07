@@ -97,6 +97,7 @@ fun rememberAppNuvioPlaybackBridge(
 
     val liveOnExo by liveVm.liveOnExo.collectAsStateWithLifecycle()
     val previewCh by liveVm.previewChannel.collectAsStateWithLifecycle()
+    val paneCh by liveVm.paneChannel.collectAsStateWithLifecycle()
     val catchupActive by liveVm.catchupActive.collectAsStateWithLifecycle()
     val timeshiftSec by liveVm.timeshiftOffsetSec.collectAsStateWithLifecycle()
     val canRewind by liveVm.canRewindLive.collectAsStateWithLifecycle()
@@ -138,7 +139,7 @@ fun rememberAppNuvioPlaybackBridge(
         val activePlaying = if (liveOnExo) exoPlaying else mpvPlaying
         val activeBuffering = if (liveOnExo) exoBuffering else mpvBuffering
         val activeErr = if (liveOnExo) exoError else mpvError
-        val curCh = liveVm.playingChannel?.id ?: previewCh?.id
+        val curCh = liveVm.playingChannel?.id ?: paneCh?.id ?: previewCh?.id
         bridge.updateSnapshot(
             NuvioPlayerSnapshot(
                 isPlaying = activePlaying,
@@ -155,7 +156,7 @@ fun rememberAppNuvioPlaybackBridge(
                 errorKind = mapFailure(activeErr),
                 errorText = null,
                 archiveEndedTick = archiveTick,
-                previewChannelId = previewCh?.id,
+                previewChannelId = paneCh?.id ?: previewCh?.id,
                 canRewindLive = canRewind,
             ),
         )
@@ -206,7 +207,10 @@ private class AppNuvioPlaybackBridge(
         if (liveVm.liveOnExo.value) liveVm.previewEngine else MpvPlaybackEngine(liveVm.player)
 
     override fun playLive(channelId: Long, zapChannelIds: List<Long>) {
-        if (!fullscreenActive) {
+        val alreadyPreviewing = !fullscreenActive &&
+            liveVm.paneChannel.value?.id == channelId &&
+            liveVm.previewEngine.state.value != tv.own.owntv.player.LivePreviewEngine.State.ERROR
+        if (!fullscreenActive && !alreadyPreviewing) {
             liveVm.stopPreview()
         }
         fullscreenActive = true
@@ -478,7 +482,7 @@ private class AppNuvioPlaybackBridge(
             modifier = modifier,
             keepAwake = false,
             autoFrameRate = false,
-            useTextureView = false,
+            useTextureView = true,
         )
     }
 }

@@ -106,15 +106,19 @@ fun NuvioSettingsScreen(
 
     BackHandler(onBack = { if (countryOpen) countryOpen = false else onBack() })
 
+    LaunchedEffect(Unit) {
+        delay(30L)
+        runCatching { firstFocus.requestFocus() }
+    }
+
     LaunchedEffect(refreshTick) {
         telemetry = readExtTelemetry(ctx, db, memoryRegulator)
-        if (repo != null) {
+    }
+
+    LaunchedEffect(countryOpen) {
+        if (countryOpen && repo != null && countryCounts.isEmpty()) {
             val srcs = repo.activeSources().map { it.id }
             countryCounts = repo.loadCountryChannelCounts(srcs)
-        }
-        if (refreshTick == 0) {
-            delay(50L)
-            runCatching { firstFocus.requestFocus() }
         }
     }
 
@@ -131,14 +135,23 @@ fun NuvioSettingsScreen(
         }
 
         val t = telemetry
-        if (t == null) {
-            NuvioSettingsSkeleton()
-        } else {
-            NuvioSurface(kind = NuvioSurfaceKind.Tray, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.padding(horizontal = NuvioSpacing.Space20, vertical = NuvioSpacing.Space12),
-                    verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4),
-                ) {
+        NuvioSurface(kind = NuvioSurfaceKind.Tray, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.padding(horizontal = NuvioSpacing.Space20, vertical = NuvioSpacing.Space12),
+                verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4),
+            ) {
+                if (t == null) {
+                    NuvioText(
+                        stringResource(R.string.nuvio_settings_working),
+                        variant = NuvioTextVariant.LabelSmall,
+                        tone = NuvioTone.Secondary,
+                    )
+                    NuvioText(
+                        stringResource(R.string.nuvio_settings_meta_status, metaResolver.tvdbStatus(), metaResolver.tmdbStatus()),
+                        variant = NuvioTextVariant.BodySmall,
+                        tone = NuvioTone.Secondary,
+                    )
+                } else {
                     val freeMb = t.snap.availableBytes / (1024L * 1024L)
                     val totalMb = t.snap.totalBytes / (1024L * 1024L)
                     val psiText = t.snap.psi.someAvg10?.let { String.format("%.1f%%", it) } ?: "n/a"
@@ -492,7 +505,7 @@ private suspend fun readExtTelemetry(
     var vodGroups = 0L
     runCatching {
         db.useReaderConnection { conn ->
-            conn.usePrepared("SELECT COUNT(*) FROM ext_epg_fts") { stmt ->
+            conn.usePrepared("SELECT COUNT(*) FROM epg_programmes") { stmt ->
                 if (stmt.step()) ftsRows = stmt.getLong(0)
             }
             conn.usePrepared("SELECT media_type, COUNT(*) FROM ext_group GROUP BY media_type") { stmt ->

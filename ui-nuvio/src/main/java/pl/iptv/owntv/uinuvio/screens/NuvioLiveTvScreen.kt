@@ -296,8 +296,12 @@ fun NuvioLiveTvScreen(
         }
     }
     LaunchedEffect(countryOpen) {
-        if (countryOpen) wasCountryOpen = true
-        else if (wasCountryOpen) {
+        if (countryOpen) {
+            wasCountryOpen = true
+            if (countryCounts.isEmpty() && sourceIds.isNotEmpty()) {
+                countryCounts = repo.loadCountryChannelCounts(sourceIds)
+            }
+        } else if (wasCountryOpen) {
             wasCountryOpen = false
             delay(40L)
             runCatching { countryButtonFocus.requestFocus() }
@@ -331,7 +335,6 @@ fun NuvioLiveTvScreen(
             pendingFilterId = FILTER_CONTINUE
             activeFilterId = FILTER_CONTINUE
         }
-        countryCounts = repo.loadCountryChannelCounts(srcs)
     }
 
     // Dedykowany pasek „Ulubione”: najpierw Live, potem nowe nieobejrzane z archiwum, dalej wszystkie pozostale ulubione (bez odcinkow na filmach!).
@@ -339,12 +342,16 @@ fun NuvioLiveTvScreen(
     val favNewBadge = stringResource(R.string.nuvio_status_new)
     val newEpBadge = stringResource(R.string.nuvio_status_new_ep)
     val newEditionBadge = stringResource(R.string.nuvio_status_new_edition)
-    LaunchedEffect(followedShows, sourceIds, watchRecords, nowMsTick / 300_000L) {
+    LaunchedEffect(activeFilterId, followedShows, sourceIds, watchRecords, nowMsTick / 300_000L) {
         if (sourceIds.isEmpty() || followedShows.isEmpty()) {
             favRailTiles = emptyList()
             favNewCount = 0
             loadingFav = false
             return@LaunchedEffect
+        }
+        if (activeFilterId != FILTER_FAV) {
+            // Nie blokuj startu przewodnika 24 zapytaniami FTS — odswiez w tle z opoznieniem.
+            delay(1200L)
         }
         loadingFav = true
         val nowMs = System.currentTimeMillis()
@@ -714,6 +721,12 @@ fun NuvioLiveTvScreen(
             else -> null
         }
         val nowLoadMs = System.currentTimeMillis()
+        // Natychmiast wczytaj cache kafelkow kategorii, aby uniknac migotania pustego paska przy zmianie zakladki.
+        if (epgCat != null || activeFilterId == FILTER_ALL) {
+            val key = epgCat?.id ?: "all"
+            val cached = stateStore.loadRailCache(0L, "cat_$key")
+            categoryRailTiles = cached
+        }
         val firstBatch = if (epgCat != null) {
             repo.loadChannelsForEpgCategory(sourceIds, epgCat, nowLoadMs, PAGE_CHANNELS)
         } else {
@@ -772,30 +785,16 @@ fun NuvioLiveTvScreen(
             runCatching { tabFr.requestFocus() }
         }
 
-        // Odswiez pasek kafelkow kategorii EPG, gdy aktywna jest konkretna kategoria.
+        // Odswiez pasek kafelkow kategorii EPG najpopularniejszymi aktualnymi programami ze WSZYSTKICH kanalow kategorii.
         if (epgCat != null || activeFilterId == FILTER_ALL) {
             val nowMs = System.currentTimeMillis()
-            val sampleForRail = firstBatch.take(18)
-            val builtTiles = ArrayList<NuvioTile>(sampleForRail.size)
-            for (ch in sampleForRail) {
-                val progs = repo.loadGuideRow(ch, nowMs - 300_000L, nowMs + 600_000L, withDescription = true)
-                val live = progs.firstOrNull { it.isLiveAt(nowMs) }
-                if (live != null) {
-                    val cover = coverResolver.cachedCoverOrNull(live)
-                    val isMov = NuvioEpgCategories.isMovie(live.title, live.category, live.description)
-                    builtTiles.add(
-                        NuvioTile(
-                            channel = ch,
-                            programme = live,
-                            mark = NuvioTileMark.LIVE,
-                            progress = live.progressAt(nowMs),
-                            series = !isMov && live.episodeLabel != null,
-                            extra = if (isMov) null else live.episodeLabel,
-                            resolvedImageUrl = cover,
-                        ),
-                    )
-                }
-            }
+            val railT0 = SystemClock.elapsedRealtime()
+            val builtTiles = repo.loadCategoryTopProgrammes(sourceIds, epgCat, nowMs, limit = 18)
+            ExtUiBenchBus.recordMetric(
+                "category_rail_ms",
+                SystemClock.elapsedRealtime() - railT0,
+                "cat=${epgCat?.id ?: "all"} count=${builtTiles.size}",
+            )
             categoryRailTiles = builtTiles
             if (builtTiles.isNotEmpty()) {
                 val key = epgCat?.id ?: "all"
@@ -1004,6 +1003,7 @@ fun NuvioLiveTvScreen(
                                 isUnavailable = isUnavailable,
                                 bridge = bridge,
                                 modifier = Modifier.fillMaxSize(),
+                                showOverlayChrome = false,
                             )
                         },
                     )
@@ -1300,7 +1300,6 @@ fun NuvioLiveTvScreen(
                                         ?: rowProgs.firstOrNull()
                                 },
                                 onClick = {
-                                    bridge.stopPreview()
                                     stateStore.saveReturnFocus("GUIDE", ch.id, selectedProgramme?.startMs ?: nowMs)
                                     onPlayLive(ch, channels)
                                 },
@@ -1341,13 +1340,18 @@ fun NuvioLiveTvScreen(
                                     winStartMs = nextWinStartMs
                                 },
                                 onClick = { prog ->
-                                    bridge.stopPreview()
                                     stateStore.saveReturnFocus("GUIDE", ch.id, prog?.startMs ?: nowMs)
                                     when {
                                         prog == null -> onPlayLive(ch, channels)
                                         prog.isLiveAt(nowMs) -> onPlayLive(ch, channels)
-                                        prog.isPastAt(nowMs) && ch.catchup -> onPlayArchive(ch, prog, 0L)
-                                        else -> onOpenProgramme(ch, prog)
+                                        prog.isPastAt(nowMs) && ch.catchup -> {
+                                            bridge.stopPreview()
+                                            onPlayArchive(ch, prog, 0L)
+                                        }
+                                        else -> {
+                                            bridge.stopPreview()
+                                            onOpenProgramme(ch, prog)
+                                        }
                                     }
                                 },
                                 onLongClick = { prog ->

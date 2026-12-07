@@ -140,7 +140,6 @@ class NuvioStateStore(
     }
 
     private fun loadPrefs(): NuvioUiPrefsState {
-        val defaultPreview = defaultPreviewByRam()
         val startName = prefsSp.getString("start_on", NuvioStartDestination.GUIDE.name)
         val startOn = runCatching { NuvioStartDestination.valueOf(startName ?: "GUIDE") }
             .getOrDefault(NuvioStartDestination.GUIDE)
@@ -148,7 +147,7 @@ class NuvioStateStore(
         return NuvioUiPrefsState(
             nuvioUiEnabled = prefsSp.getBoolean("nuvio_ui_enabled", true),
             startOn = startOn,
-            previewEnabled = prefsSp.getBoolean("preview_enabled", defaultPreview),
+            previewEnabled = prefsSp.getBoolean("preview_enabled", true),
             reducedMotion = prefsSp.getBoolean("reduced_motion", false),
             highContrast = prefsSp.getBoolean("high_contrast", false),
             hideSportsScores = prefsSp.getBoolean("hide_sports_scores", false),

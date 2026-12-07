@@ -48,6 +48,10 @@ class NuvioEngineRepository(
     private val channelRamMemo = ConcurrentHashMap<Long, NuvioChannel>()
     private val sourceNamesMemo = ConcurrentHashMap<Long, String>()
     private val channelResolvedEpgId = ConcurrentHashMap<Long, String>()
+    private val categoryRailCache = ConcurrentHashMap<String, Pair<Long, List<NuvioTile>>>()
+    @Volatile private var countryCountsCache: Pair<String, Pair<Long, Map<String, Int>>>? = null
+    @Volatile private var epgCategoriesCache: Pair<String, Pair<Long, List<NuvioEpgCategory>>>? = null
+    @Volatile private var discoverCatalogCache: Pair<String, Pair<Long, List<Pair<NuvioChannel, NuvioProgramme>>>>? = null
     private val matchLogCount = AtomicInteger(0)
 
     init {
@@ -55,6 +59,10 @@ class NuvioEngineRepository(
             channelRamMemo.clear()
             sourceNamesMemo.clear()
             channelResolvedEpgId.clear()
+            categoryRailCache.clear()
+            countryCountsCache = null
+            epgCategoriesCache = null
+            discoverCatalogCache = null
         }
     }
 
@@ -193,20 +201,25 @@ class NuvioEngineRepository(
         nowMs: Long = System.currentTimeMillis(),
     ): List<NuvioEpgCategory> = withContext(Dispatchers.IO) {
         if (sourceIds.isEmpty()) return@withContext emptyList()
+        val cacheKey = sourceIds.sorted().joinToString(",")
+        epgCategoriesCache?.let { (k, entry) ->
+            if (k == cacheKey && nowMs - entry.first < 5 * 60_000L) return@withContext entry.second
+        }
         val found = HashSet<NuvioEpgCategory>()
-        val fromMs = nowMs - 12 * 3_600_000L
-        val toMs = nowMs + 12 * 3_600_000L
+        val fromMs = nowMs - 3 * 3_600_000L
+        val toMs = nowMs + 3 * 3_600_000L
         db.useReaderConnection { conn ->
             conn.usePrepared(
                 """
                 SELECT DISTINCT categories
                 FROM epg_programmes
-                WHERE startMs >= ? AND startMs <= ? AND categories IS NOT NULL AND categories != ''
-                LIMIT 500
+                WHERE startMs >= ? AND startMs <= ? AND stopMs > ? AND categories IS NOT NULL AND categories != ''
+                LIMIT 400
                 """.trimIndent(),
             ) { stmt ->
                 stmt.bindLong(1, fromMs)
                 stmt.bindLong(2, toMs)
+                stmt.bindLong(3, nowMs - 3_600_000L)
                 while (stmt.step()) {
                     val raw = stmt.getText(0)
                     raw.split(EpgDetails.CATEGORY_SEPARATOR).forEach { part ->
@@ -220,7 +233,9 @@ class NuvioEngineRepository(
                 NuvioEpgCategories.classifyChannelName(ch.displayName, ch.categoryName)?.let { found.add(it) }
             }
         }
-        NuvioEpgCategory.entries.filter { it in found }
+        val result = NuvioEpgCategory.entries.filter { it in found }
+        epgCategoriesCache = cacheKey to (nowMs to result)
+        result
     }
 
     suspend fun loadChannelsForEpgCategory(
@@ -239,20 +254,20 @@ class NuvioEngineRepository(
         val disabledCats = stateStore.disabledCategoryIds.value
         val hiddenChannels = stateStore.hiddenChannelIds.value
 
-        val matchingEpgKeys = HashSet<String>(128)
-        val winFrom = nowMs - 3 * 3_600_000L
-        val winTo = nowMs + 3 * 3_600_000L
+        val matchingEpgKeys = HashSet<String>(192)
+        val winFrom = nowMs - 4 * 3_600_000L
         db.useReaderConnection { conn ->
             conn.usePrepared(
                 """
                 SELECT epgChannelId, title, categories
                 FROM epg_programmes
-                WHERE stopMs > ? AND startMs < ?
-                LIMIT 2000
+                WHERE startMs >= ? AND startMs <= ? AND stopMs > ?
+                LIMIT 3500
                 """.trimIndent(),
             ) { stmt ->
                 stmt.bindLong(1, winFrom)
-                stmt.bindLong(2, winTo)
+                stmt.bindLong(2, nowMs)
+                stmt.bindLong(3, nowMs)
                 while (stmt.step()) {
                     val epgId = stmt.getText(0).trim().lowercase(Locale.ROOT)
                     if (epgId.isEmpty()) continue
@@ -277,48 +292,304 @@ class NuvioEngineRepository(
 
         candidates.forEach { ch ->
             val keyMatch = ch.epgChannelId?.trim()?.lowercase(Locale.ROOT)?.let { it in matchingEpgKeys } == true
+            val resolvedMatch = channelResolvedEpgId[ch.id]?.lowercase(Locale.ROOT)?.let { it in matchingEpgKeys } == true
             val nameMatch = NuvioEpgCategories.classifyChannelName(ch.name, ch.categoryName) == category
-            accept(ch, keyMatch || nameMatch)
+            accept(ch, keyMatch || resolvedMatch || nameMatch)
         }
 
         if (out.size < limit && matchingEpgKeys.isNotEmpty()) {
-            val srcNames = loadSourceNames()
-            val idsPlaceholder = sourceIds.joinToString(",")
-            val keysList = matchingEpgKeys.take(150)
-            val keyPlaceholders = keysList.joinToString(",") { "?" }
-            db.useReaderConnection { conn ->
-                val sql = buildString {
-                    append(
-                        """
-                        SELECT t.id, t.sourceId, t.categoryId, t.name, t.logoUrl, t.streamUrl,
-                               t.epgChannelId, t.number, t.catchup, t.catchupDays, t.catchupSource, t.catchupType,
-                               c.name AS catName
-                        FROM channels t
-                        LEFT JOIN categories c ON c.id = t.categoryId
-                        WHERE t.sourceId IN ($idsPlaceholder)
-                          AND LOWER(t.epgChannelId) IN ($keyPlaceholders)
-                        """.trimIndent(),
-                    )
-                    appendChannelFilters(disabledCats, hiddenChannels, adult, tidy)
-                    append(" ORDER BY t.catchup DESC, t.sortOrder ASC, t.name ASC LIMIT ?")
-                }
-                conn.usePrepared(sql) { stmt ->
-                    var idx = 1
-                    keysList.forEach { stmt.bindText(idx++, it) }
-                    stmt.bindLong(idx, (limit * 2).toLong())
-                    while (stmt.step() && out.size < limit * 2) {
-                        val ch = mapChannelRow(stmt, srcNames)
-                        accept(ch, true)
-                    }
-                }
-            }
+            val resolvedMap = resolveChannelsForEpgKeys(matchingEpgKeys.take(180), sourceIds, disabledCats, hiddenChannels, adult, tidy)
+            resolvedMap.values.forEach { ch -> accept(ch, true) }
         }
         val finalOut = if (tidy) dedupeBestQuality(out) else out
         finalOut.take(limit)
     }
 
+    /**
+     * Pobiera najpopularniejsze aktualnie dostepne programy ze WSZYSTKICH kanalow danej kategorii EPG
+     * pojedynczym indeksowanym zapytaniem SQL + hurtowym mapowaniem kanalow (z 60s cache w RAM).
+     */
+    suspend fun loadCategoryTopProgrammes(
+        sourceIds: List<Long>,
+        category: NuvioEpgCategory?,
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 18,
+    ): List<NuvioTile> = withContext(Dispatchers.IO) {
+        if (sourceIds.isEmpty()) return@withContext emptyList()
+        stateStore.ensureLoaded()
+        val prefs = stateStore.prefs.value
+        val prefCountry = prefs.preferredCountry.ifBlank { "PL" }
+        val onlyCountry = prefs.onlyPreferredCountry && !prefCountry.equals("ALL", ignoreCase = true)
+        val cacheKey = "${sourceIds.sorted().joinToString(",")}|${category?.id ?: "all"}|$prefCountry|$onlyCountry|${prefs.cleanChannelNames}"
+        categoryRailCache[cacheKey]?.let { (ts, cached) ->
+            if (nowMs - ts < 60_000L) return@withContext cached
+        }
+
+        val rows = queryIndexedEpgWindow(nowMs - 4 * 3_600_000L, nowMs, stopAfterMs = nowMs, limit = 2500)
+        val epgKeys = rows.map { it.epgChannelId.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.distinct().take(240)
+        val channelByKey = resolveChannelsForEpgKeys(
+            epgKeys = epgKeys,
+            sourceIds = sourceIds,
+            disabledCats = stateStore.disabledCategoryIds.value,
+            hiddenChannels = stateStore.hiddenChannelIds.value,
+            adult = router.isAdultUnlocked(),
+            tidy = router.isTidyViewEnabled(),
+        )
+        // Uzupelnij mapowanie po nazwie kanalu dla list bez epgChannelId lub z alternatywnym ID.
+        if (channelByKey.size < epgKeys.size / 2) {
+            for (ch in loadChannelsWindow(sourceIds, limit = 160)) {
+                val resolved = channelResolvedEpgId[ch.id]?.lowercase(Locale.ROOT)
+                    ?: ch.epgChannelId?.trim()?.lowercase(Locale.ROOT)
+                if (!resolved.isNullOrEmpty() && !channelByKey.containsKey(resolved)) {
+                    channelByKey[resolved] = ch
+                }
+            }
+        }
+
+        val matchingRows = if (category == null) {
+            rows
+        } else {
+            rows.filter { row ->
+                val epgKey = row.epgChannelId.trim().lowercase(Locale.ROOT)
+                val ch = channelByKey[epgKey]
+                val byCat = row.categories?.split(EpgDetails.CATEGORY_SEPARATOR)
+                    ?.any { NuvioEpgCategories.classifyProgrammeCategory(it, row.title) == category } == true ||
+                    NuvioEpgCategories.classifyProgrammeCategory(row.categories, row.title) == category
+                val byCh = ch != null && NuvioEpgCategories.classifyChannelName(ch.name, ch.categoryName) == category
+                byCat || byCh
+            }
+        }
+        val poolRows = if (matchingRows.size < limit && category != null) {
+            val archRows = queryIndexedEpgWindow(nowMs - 8 * 3_600_000L, nowMs - 1L, stopAfterMs = nowMs - 8 * 3_600_000L, limit = 1500)
+                .filter { row ->
+                    val rawCats = row.categories
+                    rawCats?.split(EpgDetails.CATEGORY_SEPARATOR)
+                        ?.any { NuvioEpgCategories.classifyProgrammeCategory(it, row.title) == category } == true ||
+                        NuvioEpgCategories.classifyProgrammeCategory(rawCats, row.title) == category
+                }
+            (matchingRows + archRows).distinctBy { Triple(it.epgChannelId.lowercase(Locale.ROOT), it.startMs, it.title) }
+        } else {
+            matchingRows
+        }
+
+        val extrasByKey = loadExtrasFor(poolRows.take(260))
+        val followedKeys = stateStore.followedShows.value.map { it.showKey }.toSet()
+        val habitKeys = NuvioHabitEngine.scoreForWindow(stateStore.habitEvents.value, nowMs).map { it.showKey }.toSet()
+        val hideSports = prefs.hideSportsScores
+        val prefCanon = NuvioCountryDetector.canonicalCode(prefCountry)
+
+        val bestByShow = LinkedHashMap<String, Pair<Int, NuvioTile>>(limit * 2)
+        for (row in poolRows) {
+            val epgKey = row.epgChannelId.trim().lowercase(Locale.ROOT)
+            val ch = channelByKey[epgKey] ?: continue
+            val isPrefCountry = NuvioCountryDetector.matchesCategoryName(ch.categoryName ?: ch.name, prefCountry) ||
+                NuvioCountryDetector.detect(ch.name, ch.categoryName)?.let { NuvioCountryDetector.canonicalCode(it) == prefCanon } == true
+            if (onlyCountry && !isPrefCountry) continue
+            if (category != null) {
+                val chMatch = NuvioEpgCategories.classifyChannelName(ch.name, ch.categoryName) == category
+                val prMatch = NuvioEpgCategories.classifyProgrammeCategory(row.categories, row.title) == category
+                if (!prMatch && !chMatch) continue
+            }
+            val isLive = nowMs in row.startMs until row.stopMs
+            val isArch = !isLive && row.stopMs <= nowMs && ch.catchup
+            if (!isLive && !isArch) continue
+
+            val prog = row.toNuvioProgramme(
+                channelCategory = ch.categoryName,
+                channelLogo = ch.logoUrl,
+                hideSportsScores = hideSports,
+                extra = extrasByKey["${row.sourceId}|${row.epgChannelId}|${row.startMs}"],
+            )
+            val showKey = NuvioShowIdentity.normalizeTitle(prog.title).ifEmpty { "${ch.id}|${prog.startMs}" }
+            var score = if (isLive) 200 else 60
+            if (isPrefCountry) score += 60
+            val r10 = prog.starRating?.replace(',', '.')?.substringBefore('/')?.trim()?.toDoubleOrNull() ?: 0.0
+            score += (r10 * 6.0).toInt().coerceIn(0, 60)
+            if (showKey in followedKeys) score += 35
+            if (showKey in habitKeys) score += 30
+            if (!prog.description.isNullOrBlank()) score += 14
+            if (prog.year != null) score += 8
+            if (!prog.imageUrl.isNullOrBlank()) score += 10
+            if (ch.catchup) score += 8
+            score += (NuvioChannelNames.qualityScore(ch.name, ch.catchup, ch.catchupDays, ch.streamUrl) / 100)
+
+            val isMov = NuvioEpgCategories.isMovie(prog.title, prog.category, prog.description)
+            val tile = NuvioTile(
+                channel = ch,
+                programme = prog,
+                mark = if (isLive) NuvioTileMark.LIVE else NuvioTileMark.ARCHIVE,
+                progress = if (isLive) prog.progressAt(nowMs) else null,
+                series = !isMov && prog.episodeLabel != null,
+                extra = if (isMov) null else prog.episodeLabel,
+            )
+            val cur = bestByShow[showKey]
+            if (cur == null || score > cur.first) {
+                bestByShow[showKey] = score to tile
+            }
+        }
+
+        val result = bestByShow.values
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .take(limit)
+        categoryRailCache[cacheKey] = nowMs to result
+        result
+    }
+
+    /**
+     * Szybki katalog dla ekranu Odkrywaj (pojedyncze zapytanie EPG + hurtowe mapowanie kanalow + 60s cache).
+     */
+    suspend fun loadDiscoverFastCatalog(
+        sourceIds: List<Long>,
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = 140,
+    ): List<Pair<NuvioChannel, NuvioProgramme>> = withContext(Dispatchers.IO) {
+        if (sourceIds.isEmpty()) return@withContext emptyList()
+        stateStore.ensureLoaded()
+        val prefs = stateStore.prefs.value
+        val prefCountry = prefs.preferredCountry.ifBlank { "PL" }
+        val onlyCountry = prefs.onlyPreferredCountry && !prefCountry.equals("ALL", ignoreCase = true)
+        val cacheKey = "${sourceIds.sorted().joinToString(",")}|$prefCountry|$onlyCountry|${prefs.cleanChannelNames}"
+        discoverCatalogCache?.let { (k, entry) ->
+            if (k == cacheKey && nowMs - entry.first < 60_000L) return@withContext entry.second
+        }
+
+        val rows = queryIndexedEpgWindow(
+            startFromMs = nowMs - 5 * 3_600_000L,
+            startToMs = nowMs + 2 * 3_600_000L,
+            stopAfterMs = nowMs - 5 * 3_600_000L,
+            limit = 900,
+        )
+        val epgKeys = rows.map { it.epgChannelId.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.distinct().take(240)
+        val channelByKey = resolveChannelsForEpgKeys(
+            epgKeys = epgKeys,
+            sourceIds = sourceIds,
+            disabledCats = stateStore.disabledCategoryIds.value,
+            hiddenChannels = stateStore.hiddenChannelIds.value,
+            adult = router.isAdultUnlocked(),
+            tidy = router.isTidyViewEnabled(),
+        )
+        val extrasByKey = loadExtrasFor(rows.take(220))
+        val hideSports = prefs.hideSportsScores
+        val out = ArrayList<Pair<NuvioChannel, NuvioProgramme>>(limit)
+        val seenShows = HashSet<String>(limit * 2)
+        for (row in rows) {
+            val ch = channelByKey[row.epgChannelId.trim().lowercase(Locale.ROOT)] ?: continue
+            if (onlyCountry && !NuvioCountryDetector.matchesCategoryName(ch.categoryName ?: ch.name, prefCountry)) continue
+            val isPlayable = (nowMs in row.startMs until row.stopMs) ||
+                (row.stopMs <= nowMs && ch.catchup) ||
+                (row.startMs > nowMs)
+            if (!isPlayable) continue
+            val showKey = NuvioShowIdentity.normalizeTitle(row.title)
+            if (showKey.isEmpty() || !seenShows.add(showKey)) continue
+            val pr = row.toNuvioProgramme(
+                channelCategory = ch.categoryName,
+                channelLogo = ch.logoUrl,
+                hideSportsScores = hideSports,
+                extra = extrasByKey["${row.sourceId}|${row.epgChannelId}|${row.startMs}"],
+            )
+            out.add(ch to pr)
+            if (out.size >= limit) break
+        }
+        discoverCatalogCache = cacheKey to (nowMs to out)
+        out
+    }
+
+    private suspend fun queryIndexedEpgWindow(
+        startFromMs: Long,
+        startToMs: Long,
+        stopAfterMs: Long,
+        limit: Int,
+    ): List<EpgProgrammeEntity> {
+        val list = ArrayList<EpgProgrammeEntity>(minOf(limit, 512))
+        db.useReaderConnection { conn ->
+            conn.usePrepared(
+                """
+                SELECT id, sourceId, epgChannelId, startMs, stopMs, title, description,
+                       categories, year, rating, lengthMin, episode
+                FROM epg_programmes
+                WHERE startMs >= ? AND startMs <= ? AND stopMs > ?
+                LIMIT ?
+                """.trimIndent(),
+            ) { stmt ->
+                stmt.bindLong(1, startFromMs)
+                stmt.bindLong(2, startToMs)
+                stmt.bindLong(3, stopAfterMs)
+                stmt.bindLong(4, limit.toLong())
+                while (stmt.step()) {
+                    list.add(
+                        EpgProgrammeEntity(
+                            id = stmt.getLong(0),
+                            sourceId = stmt.getLong(1),
+                            epgChannelId = stmt.getText(2),
+                            startMs = stmt.getLong(3),
+                            stopMs = stmt.getLong(4),
+                            title = stmt.getText(5),
+                            description = if (stmt.isNull(6)) null else stmt.getText(6),
+                            categories = if (stmt.isNull(7)) null else stmt.getText(7),
+                            year = if (stmt.isNull(8)) null else stmt.getLong(8).toInt(),
+                            rating = if (stmt.isNull(9)) null else stmt.getText(9),
+                            lengthMin = if (stmt.isNull(10)) null else stmt.getLong(10).toInt(),
+                            episode = if (stmt.isNull(11)) null else stmt.getText(11),
+                        ),
+                    )
+                }
+            }
+        }
+        return list
+    }
+
+    private suspend fun resolveChannelsForEpgKeys(
+        epgKeys: List<String>,
+        sourceIds: List<Long>,
+        disabledCats: Set<Long>,
+        hiddenChannels: Set<Long>,
+        adult: Boolean,
+        tidy: Boolean,
+    ): HashMap<String, NuvioChannel> {
+        val channelByKey = HashMap<String, NuvioChannel>(epgKeys.size)
+        if (epgKeys.isEmpty() || sourceIds.isEmpty()) return channelByKey
+        val srcNames = loadSourceNames()
+        val exactVariants = epgKeys.flatMap { listOf(it, it.lowercase(Locale.ROOT)) }.distinct().take(240)
+        val placeholders = exactVariants.joinToString(",") { "?" }
+        val idsPlaceholder = sourceIds.joinToString(",")
+        db.useReaderConnection { conn ->
+            val sql = buildString {
+                append(
+                    """
+                    SELECT t.id, t.sourceId, t.categoryId, t.name, t.logoUrl, t.streamUrl,
+                           t.epgChannelId, t.number, t.catchup, t.catchupDays, t.catchupSource, t.catchupType,
+                           c.name AS catName
+                    FROM channels t
+                    LEFT JOIN categories c ON c.id = t.categoryId
+                    WHERE t.epgChannelId IN ($placeholders) AND t.sourceId IN ($idsPlaceholder)
+                    """.trimIndent(),
+                )
+                appendChannelFilters(disabledCats, hiddenChannels, adult, tidy)
+                append(" ORDER BY t.catchup DESC, t.catchupDays DESC, t.sortOrder ASC LIMIT 300")
+            }
+            conn.usePrepared(sql) { stmt ->
+                exactVariants.forEachIndexed { idx, k -> stmt.bindText(idx + 1, k) }
+                while (stmt.step()) {
+                    val ch = mapChannelRow(stmt, srcNames)
+                    channelRamMemo[ch.id] = ch
+                    val gk = ch.guideKey
+                    if (gk.isNotEmpty() && !channelByKey.containsKey(gk)) {
+                        channelByKey[gk] = ch
+                    }
+                }
+            }
+        }
+        return channelByKey
+    }
+
     suspend fun loadCountryChannelCounts(sourceIds: List<Long>): Map<String, Int> = withContext(Dispatchers.IO) {
         if (sourceIds.isEmpty()) return@withContext emptyMap()
+        val cacheKey = sourceIds.sorted().joinToString(",")
+        val now = System.currentTimeMillis()
+        countryCountsCache?.let { (k, entry) ->
+            if (k == cacheKey && now - entry.first < 10 * 60_000L) return@withContext entry.second
+        }
         val counts = HashMap<String, Int>(64)
         var total = 0
         val ids = sourceIds.joinToString(",")
@@ -344,6 +615,7 @@ class NuvioEngineRepository(
             }
         }
         counts["ALL"] = total
+        countryCountsCache = cacheKey to (now to counts)
         counts
     }
 

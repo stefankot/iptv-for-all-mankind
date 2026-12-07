@@ -59,6 +59,7 @@ fun NuvioLivePreviewBox(
     isUnavailable: Boolean,
     bridge: NuvioPlaybackBridge,
     modifier: Modifier = Modifier,
+    showOverlayChrome: Boolean = false,
 ) {
     val shouldStream = previewEnabled && !reducedMotion && channel != null && !isUnavailable
 
@@ -80,8 +81,7 @@ fun NuvioLivePreviewBox(
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     Box(
-        modifier = modifier
-            .size(NuvioSize.PreviewW, NuvioSize.PreviewH)
+        modifier = (if (showOverlayChrome) modifier.size(NuvioSize.PreviewW, NuvioSize.PreviewH) else modifier)
             .clip(shape)
             .background(NuvioGradient.fallbackTileBrush(channel?.displayName ?: "Nuvio")),
     ) {
@@ -114,62 +114,64 @@ fun NuvioLivePreviewBox(
             }
         }
 
-        Column(
-            Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(NuvioGradient.ScrimPlayer)
-                .padding(NuvioSpacing.Space20),
-            verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                verticalAlignment = Alignment.CenterVertically,
+        if (showOverlayChrome) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(NuvioGradient.ScrimPlayer)
+                    .padding(NuvioSpacing.Space20),
+                verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
             ) {
-                if (isUnavailable) {
-                    NuvioTag(stringResource(R.string.nuvio_status_unavailable), NuvioTagKind.Status)
-                } else if (programme != null && programme.isLiveAt(nowMs)) {
-                    NuvioStatusDot(NuvioCardStatus.Live)
-                    NuvioTag(stringResource(R.string.nuvio_status_live), NuvioTagKind.Live)
-                } else if (programme != null && programme.isPastAt(nowMs) && channel?.catchup == true) {
-                    NuvioStatusDot(NuvioCardStatus.Archive)
-                    NuvioTag(stringResource(R.string.nuvio_status_archive), NuvioTagKind.Archive)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isUnavailable) {
+                        NuvioTag(stringResource(R.string.nuvio_status_unavailable), NuvioTagKind.Status)
+                    } else if (programme != null && programme.isLiveAt(nowMs)) {
+                        NuvioStatusDot(NuvioCardStatus.Live)
+                        NuvioTag(stringResource(R.string.nuvio_status_live), NuvioTagKind.Live)
+                    } else if (programme != null && programme.isPastAt(nowMs) && channel?.catchup == true) {
+                        NuvioStatusDot(NuvioCardStatus.Archive)
+                        NuvioTag(stringResource(R.string.nuvio_status_archive), NuvioTagKind.Archive)
+                    }
+                    channel?.let { ch ->
+                        NuvioText(ch.displayName, variant = NuvioTextVariant.LabelSmall, tone = NuvioTone.Secondary, lines = 1)
+                    }
+                    if (programme != null) {
+                        if (programme.hasSubtitles) NuvioTag(stringResource(R.string.nuvio_a11y_subtitles), NuvioTagKind.Accessibility)
+                        if (programme.hasAudioDescription) NuvioTag(stringResource(R.string.nuvio_a11y_ad), NuvioTagKind.Accessibility)
+                        if (programme.hasSignLanguage) NuvioTag(stringResource(R.string.nuvio_a11y_sl), NuvioTagKind.Accessibility)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (programme != null) {
+                        NuvioText(
+                            text = "${timeFmt.format(Date(programme.startMs))} – ${timeFmt.format(Date(programme.stopMs))}",
+                            variant = NuvioTextVariant.CaptionRegular,
+                            tone = NuvioTone.Secondary,
+                        )
+                    }
                 }
-                channel?.let { ch ->
-                    NuvioText(ch.displayName, variant = NuvioTextVariant.LabelSmall, tone = NuvioTone.Secondary, lines = 1)
+                NuvioText(
+                    text = programme?.title ?: channel?.displayName ?: stringResource(R.string.nuvio_guide_empty),
+                    variant = NuvioTextVariant.TitleSection,
+                    lines = 1,
+                )
+                if (programme != null && programme.isLiveAt(nowMs)) {
+                    NuvioProgress(programme.progressAt(nowMs))
                 }
-                if (programme != null) {
-                    if (programme.hasSubtitles) NuvioTag(stringResource(R.string.nuvio_a11y_subtitles), NuvioTagKind.Accessibility)
-                    if (programme.hasAudioDescription) NuvioTag(stringResource(R.string.nuvio_a11y_ad), NuvioTagKind.Accessibility)
-                    if (programme.hasSignLanguage) NuvioTag(stringResource(R.string.nuvio_a11y_sl), NuvioTagKind.Accessibility)
-                }
-                Spacer(Modifier.weight(1f))
-                if (programme != null) {
+                programme?.description?.takeIf { it.isNotBlank() }?.let { desc ->
                     NuvioText(
-                        text = "${timeFmt.format(Date(programme.startMs))} – ${timeFmt.format(Date(programme.stopMs))}",
-                        variant = NuvioTextVariant.CaptionRegular,
+                        text = desc,
+                        variant = NuvioTextVariant.BodySmall,
                         tone = NuvioTone.Secondary,
+                        lines = 2,
                     )
                 }
-            }
-            NuvioText(
-                text = programme?.title ?: channel?.displayName ?: stringResource(R.string.nuvio_guide_empty),
-                variant = NuvioTextVariant.TitleSection,
-                lines = 1,
-            )
-            if (programme != null && programme.isLiveAt(nowMs)) {
-                NuvioProgress(programme.progressAt(nowMs))
-            }
-            programme?.description?.takeIf { it.isNotBlank() }?.let { desc ->
-                NuvioText(
-                    text = desc,
-                    variant = NuvioTextVariant.BodySmall,
-                    tone = NuvioTone.Secondary,
-                    lines = 2,
-                )
             }
         }
     }
 }
 
-private const val PREVIEW_DEBOUNCE_MS = 1200L
+private const val PREVIEW_DEBOUNCE_MS = 400L
