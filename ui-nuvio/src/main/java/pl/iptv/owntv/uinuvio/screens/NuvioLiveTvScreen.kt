@@ -724,7 +724,7 @@ fun NuvioLiveTvScreen(
         // Natychmiast wczytaj cache kafelkow kategorii, aby uniknac migotania pustego paska przy zmianie zakladki.
         if (epgCat != null || activeFilterId == FILTER_ALL) {
             val key = epgCat?.id ?: "all"
-            val cached = stateStore.loadRailCache(0L, "cat_$key")
+            val cached = stateStore.loadRailCache(0L, "cat_$key", nowLoadMs)
             categoryRailTiles = cached
         }
         val firstBatch = if (epgCat != null) {
