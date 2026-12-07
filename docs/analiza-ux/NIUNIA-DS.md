@@ -1,15 +1,15 @@
 # Niunia DS: spis pod rekomendacje UX dla IPTV (stan 07.12.2026)
 
-Skrót: scena 960×540 dp (1 dp = 2 px przy 1080p), tylko ciemny motyw, font Satoshi 500/700, fokus = biel. Skrót ścieżek: DS = `/Users/milajovovich/Desktop/Nuvio 3/nuvio-tv-interface/design-system/`.
+Skrót: scena 960×540 dp (1 dp = 2 px przy 1080p), tylko ciemny motyw, font Satoshi 500/700, fokus = biel. Skrót ścieżek: DS = `~/Desktop/Nuvio 3/nuvio-tv-interface/design-system/`.
 
 ## 1. Źródło prawdy, wersja, dokumentacja
 - Źródło wartości: `DS/tokens.json` (ref, v2.x), `DS/tokens-tiers.json` (ref → sys → comp), `DS/tokens.css` (generowany `build-tokens.py`; nie edytować ręcznie).
 - Implementacja makiety: `DS/bundle/nuvio.js` + `nuvio.css` (React 18, komponenty `window.Nuvio.N*`). Podgląd każdego komponentu: `DS/components/<N*>/README.md` + `preview.html` (bloki „API v2” generuje `build-docs.py`).
 - Dokumenty: `README.md` (zasady wizualne, odchylenia od 7.7b), `architecture.md`, `layout.md`, `focus-and-keys.md`, `presets.md` (wszystkie presety), `naming-map.md` (N* ↔ Kotlin), `interaction-audit.md` (stany komponentów), `ux-fixes.md`, `screens-checklist.md`, `CHANGELOG.md`, `WDROZONE.md` (tag `wdrozone-2026-11-21`).
 - Wersja: DS 2.5.0 (CHANGELOG 23.11.2026); NScreen/NNavigation/NMediaCard/NEpgGrid/NIcon 2.5.0. Makieta: 35 ekranów bazowych + 19 z Nuvio KE + Z-15…Z-23 (`nuvio-tv-interface/rebuild/project/*.dc.html`, 79 plików).
-- Kod Kotlin (skórka Niunia w forku): `/Users/milajovovich/Desktop/Nuvio 3/NuvioFork/app/src/main/java/com/nuvio/tv/skin/niunia/` (`tokens/` = NiuniaDesignTokens, NiuniaTokens, NiuniaLayout, NiuniaTypePolicy, NiuniaIconPaths; `components/`, `player/`, `live/`, `livetv/`, `nav/` …). Spis szkła: `NuvioFork/plan/glass-spis.md`. Stan wdrożenia KE: `NuvioFork/plan/niunia-ke/STAN.md`.
+- Kod Kotlin (skórka Niunia w forku): `~/Desktop/Nuvio 3/NuvioFork/app/src/main/java/com/nuvio/tv/skin/niunia/` (`tokens/` = NiuniaDesignTokens, NiuniaTokens, NiuniaLayout, NiuniaTypePolicy, NiuniaIconPaths; `components/`, `player/`, `live/`, `livetv/`, `nav/` …). Spis szkła: `NuvioFork/plan/glass-spis.md`. Stan wdrożenia KE: `NuvioFork/plan/niunia-ke/STAN.md`.
 - Handoffy: `nuvio-tv-interface/HANDOFF-niunia.md`, `-2.md` (stan buildów na JMGO), `-ke.md`.
-- Aplikacja demo `com.nuvio.designsystem.demo` NIE jest demem Niuni. Źródło: `/Users/milajovovich/Documents/Codex/2026-11-15/zbuduj-lokalnie-natywn-atrap-aplikacji-vod/outputs/Nuvio-Design-System-Demo/` (moduł `demo/`, wersja 0.1.0-audit, `designsystem/` = katalog Material TV wg Figmy, Roboto). README tam: UI odrzucone, brak zgodności z TV, „integracja z forkiem nie wykonana”. Osobne makiety HTML (`web-preview/`, 29 rodzin). Nie traktować jako wzorca tokenów Niuni.
+- Aplikacja demo `com.nuvio.designsystem.demo` NIE jest demem Niuni. Źródło: `~/Documents/Codex/2026-11-15/zbuduj-lokalnie-natywn-atrap-aplikacji-vod/outputs/Nuvio-Design-System-Demo/` (moduł `demo/`, wersja 0.1.0-audit, `designsystem/` = katalog Material TV wg Figmy, Roboto). README tam: UI odrzucone, brak zgodności z TV, „integracja z forkiem nie wykonana”. Osobne makiety HTML (`web-preview/`, 29 rodzin). Nie traktować jako wzorca tokenów Niuni.
 - Inne: `nuvio-tv-interface/glass-lab/` = `pl.niunia.glasslab` (eksperyment szkła, nie DS).
 
 ## 2. Tokeny (DS/tokens.css, Kotlin: NiuniaTokens/NiuniaDesignTokens)

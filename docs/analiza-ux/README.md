@@ -13,6 +13,7 @@ Pozostałe pliki:
 | `WYNIKI.md` | audyt UX na projektorze JMGO: pomiary, 17 rekomendacji, słownik „jedna nazwa”, przyciski pilota, zmiany i luki design systemu |
 | `PARTIA1A.md`, `PARTIA1B.md`, `PARTIA2.md` | notatki z 20 ścieżek użytkownika (S01–S20) |
 | `PARTIA3-spojnosc.md` | spójność słów i czytelność ze zrzutów (S22–S23) |
+| `PARTIA3-urzadzenie.md` | wydajność (S21) i przypomnienia (S24) — pomiary na projektorze |
 | `SCIEZKI.md` | lista ścieżek i persona |
 | `FUNKCJE.md` | co wiedziano przed testami |
 | `NIUNIA-DS.md` | skrót design systemu Niunia |

@@ -1,6 +1,6 @@
 # Aplikacja IPTV „Niunia” (`pl.iptv.owntv`) — struktura, funkcje, wyróżniki i braki względem forka (07.12.2026)
 
-0 poprawek w aplikacji (sam opis). Źródła: kod, 20 ścieżek sprawdzonych na JMGO 07.12 i kod forka NuvioFork.
+0 poprawek w aplikacji (sam opis). Źródła: kod, 22 ścieżki sprawdzone na JMGO 07.12 (S01–S21, S24) i kod forka NuvioFork.
 
 **Po co ten plik:** to materiał wejściowy dla modelu, który ma od nowa zaprojektować optymalną strukturę aplikacji. Opisuje stan obecny i nie proponuje rozwiązań. Propozycje są tylko w starszej makiecie (pkt 9) i nie są wiążące.
 
@@ -8,7 +8,7 @@
 
 **Źródła:**
 - kod `iptv-owntv` (commit `d003b5e` z 07.12; moduły `ui-nuvio` i `ext`),
-- audyt UX na JMGO z 07.12 (`WYNIKI.md`, `PARTIA1A/1B/2/3-spojnosc.md` w tym folderze),
+- audyt UX na JMGO z 07.12 (`WYNIKI.md`, `PARTIA1A/1B/2.md`, `PARTIA3-spojnosc.md`, `PARTIA3-urzadzenie.md` w tym folderze),
 - fork `NuvioFork` (gałąź `aktualizacja-1205`, moduły IPTV),
 - decyzje właściciela (`NuvioFork/plan/DECYZJE.md`, sekcje „IPTV / Live TV” i „Niunia”).
 
@@ -218,12 +218,12 @@ Kategorie bierze się z opisu programów w przewodniku, nie z grup na liście do
 | ◄ / ► (pasek ukryty) | przewijanie z przyspieszaniem 10 s → 15 → 30 → 60 → 120 → 300 → 600 s, podpowiedź „OK: skocz · Wstecz: anuluj” |
 | przytrzymane ◄ / ► / ▲ / ▼ | legenda: „◄ Od początku · ► Następny · ▲ Lista · ▼ Szczegóły”; w kodzie ► to „Na żywo” (w archiwum pokazuje pasek) |
 | ▲ / ▼ (pasek ukryty) | zmiana kanału; w archiwum tylko z przełącznikiem w Ustawieniach. Na JMGO (S04) ▲ pokazało suwak głośności — do sprawdzenia |
-| CH+ / CH− | zmiana kanału bez żadnej informacji na ekranie; dźwięk po 1,4–3,3 s, do tego czasu czarny obraz |
+| CH+ / CH− | zmiana kanału; sam przycisk nie pokazuje paska. Nazwa kanału (bez numeru) jest widoczna tylko, gdy pasek był już na ekranie, np. przez 5 s po wejściu do odtwarzacza (S21). Dźwięk po 1,1–3,3 s (S04, S21), do tego czasu czarny obraz albo jeszcze stary kadr |
 | ostatni kanał | poprzedni kanał |
 | cyfry | skok „Kanał 12” |
 | INFO / GUIDE | poziom 2; przytrzymane INFO otwiera legendę „Skróty pilota (Live TV)” |
 | czerwony / zielony / żółty / niebieski | Napisy / Audio / Opcje / pasek (w legendzie „Odcinki”) |
-| Wstecz | zamyka panel, potem wychodzi z odtwarzacza |
+| Wstecz | zamyka po kolei: przewijanie, wpisane cyfry, okna i panele, poziom 2 → 1 → pasek; gdy nic nie jest otwarte — wychodzi z odtwarzacza. Pasek widać przez 5 s po wejściu i po każdym naciśnięciu, więc często trzeba nacisnąć Wstecz dwa razy (S21) |
 
 **Panele w odtwarzaczu:**
 - „Audio i napisy”, z kartami Audio · Napisy · Opcje. Opcje to: Informacje o kanale, Informacje o programie, Widok kinowy, Szybka lista kanałów, Skróty pilota.
@@ -246,7 +246,7 @@ Kategorie bierze się z opisu programów w przewodniku, nie z grup na liście do
 
 - „Wyjść z aplikacji?” (Wyjdź / Zostań, domyślnie Zostań).
 - „Zaczyna się Twój program” (Przełącz teraz / Zamknij). Pojawia się, gdy w ostatnich 10 min zaczął się nowy odcinek programu obserwowanego albo oglądanego zwykle o tej porze i widz go nie ogląda.
-- Przypomnienie „Za chwilę: <tytuł> · <kanał> · <godzina>” na 10 s. Aplikacja sprawdza przypomnienia co 30 s i tylko wtedy, gdy jest otwarta, bez powiadomień systemowych.
+- Przypomnienie „Za chwilę: <tytuł> · <kanał> · <godzina>” na 10 s. Aplikacja sprawdza przypomnienia co 30 s i tylko wtedy, gdy jest otwarta, bez powiadomień systemowych. „Przypomnij mi” jest tylko na stronie programu (w menu kanału go nie ma), listy przypomnień nie ma. W teście S24 przypomnienia o programie 17:10 nie zaobserwowano, choć aplikacja była otwarta; po starcie programu przypomnienie samo wygasło. Ekran sprawdzano co 12–20 s, więc 10-sekundowe okno mogło umknąć.
 - „Opcje: <kanał>”:
   - znaczniki „Archiwum N dni” i grupa dostawcy,
   - przełącznik „Dodaj / Usuń kanał z ulubionych”,
@@ -421,8 +421,10 @@ W tym interfejsie nie ma wyboru profilu:
 | Miara | Wynik |
 | --- | --- |
 | Zimny start | pierwsza klatka (szkielet) po 1,0 s, treść po 3,6–5,1 s; ciepły start 0,22 s |
-| Obraz po OK | na żywo pełny ekran 1,9 s, obraz ok. 4 s; archiwum 4,6–5,0 s; część archiwum nie rusza wcale, błąd po 20–25 s (czarny ekran do 35 s) |
-| Zmiana kanału CH± | dźwięk po 1,4–3,3 s, czarny ekran bez nazwy kanału |
+| Obraz po OK | na żywo pełny ekran 1,9 s, obraz ok. 4 s; archiwum 4,6–5,0 s; część archiwum nie rusza wcale, błąd po 20–25 s (czarny ekran do 35 s). Z listy „Wszystkie” dźwięk po 1,1–1,2 s na 3 z 4 kanałów, raz 3,7 s bez wskaźnika ładowania (S21) |
+| Zmiana kanału CH± | dźwięk po 1,4–3,3 s (S04) i 1,1–1,7 s (S21); sam CH± nie pokazuje nazwy kanału |
+| Płynność przewijania | siatka programu: 1,6% zgubionych klatek, płynnie; lista „Wszystkie”: 30% zgubionych klatek, 90. percentyl 28 ms — odczuwalne szarpanie (S21) |
+| Przypomnienie | ustawione 13 min przed startem — okna nie zaobserwowano (S24) |
 | Fokus | natychmiast |
 | Naciśnięcia do celu | wznowienie: 1; kanał po nazwie: ok. 15; „co o 20:00”: 13–15; „wczorajsze Fakty”: 12–60; szukanie „fakty”: 27 + 6 |
 
@@ -524,7 +526,7 @@ Od 06.12 jest osobna aplikacja `pl.iptv.owntv`: silnik OwnTV, moduł `ext` i now
 
 | # | Funkcja w forku | Moduł w forku | Skutek dziś |
 | --- | --- | --- | --- |
-| 1 | Pasek przy zmianie kanału: nazwa i numer, program teraz / następnie, parametry obrazu i dźwięku („1080p · 50 fps · H.264 · AAC Stereo”) | `ui/reshaped/livetv/LiveTvPlayerOverlay`, `LiveTvStreamDetails` | CH± przełącza bez żadnej informacji (audyt S04). Tekst `nuvio_player_stream_info` jest w zasobach, ale nieużywany. |
+| 1 | Pasek przy zmianie kanału: nazwa i numer, program teraz / następnie, parametry obrazu i dźwięku („1080p · 50 fps · H.264 · AAC Stereo”) | `ui/reshaped/livetv/LiveTvPlayerOverlay`, `LiveTvStreamDetails` | CH± przełącza bez żadnej informacji (audyt S04); nazwa bez numeru widać tylko, gdy pasek był już na ekranie (S21). Tekst `nuvio_player_stream_info` jest w zasobach, ale nieużywany. |
 | 2 | Lista kanałów w odtwarzaczu z kategoriami i ramówką kanału. W silniku Reshaped: ◄ lista, drugie ◄ kategorie, ► ramówka kanału (OK = oglądaj lub powtórka). W skórce Niunia klawisze przejęła nakładka Niuni z mini-przewodnikiem pod ▲. | `LiveTvPlayerOverlay`, `LiveTvChannelProgrammes`, `skin/niunia/live/NiuniaLivePlayer` | „Szybka lista kanałów” pokazuje tylko nazwę i kategorię kanału, bez programu. Jest schowana (przytrzymane ▲, Opcje albo okno błędu). Brak wyboru kategorii i ramówki kanału w odtwarzaczu. |
 | 3 | Ukrywanie i kolejność grup z listy dostawcy („ukryj wszystkie, włącz kilka”); ukryte znikają z listy, szukania i przełączania, ulubione zostają | `ui/reshaped/livetv/LiveTvCategoryDialog` | Panel „Filtry grup playlisty” jest w kodzie, ale nic go nie otwiera. Chipy pokazują gatunki, nie grupy. |
 | 4 | Własne listy kanałów (nazwij listę, dodaj kanał) | `ui/reshaped/livetv/LiveTvPlaylistsDialog` | brak |
@@ -636,7 +638,7 @@ Wg `NuvioFork/plan/DECYZJE.md`:
 
 ## 9. Materiały
 
-- **Audyt:** `WYNIKI.md` (17 rekomendacji, słownik „jedna nazwa”, tabela przycisków pilota, luki DS), `PARTIA1A.md`, `PARTIA1B.md`, `PARTIA2.md`, `PARTIA3-spojnosc.md`, zrzuty 960 px w `shots/`.
+- **Audyt:** `WYNIKI.md` (17 rekomendacji, słownik „jedna nazwa”, tabela przycisków pilota, luki DS), `PARTIA1A.md`, `PARTIA1B.md`, `PARTIA2.md`, `PARTIA3-spojnosc.md`, `PARTIA3-urzadzenie.md` (wydajność S21, przypomnienia S24), zrzuty 960 px w `shots/`.
 - **Design system:** `NIUNIA-DS.md`; źródło DS w `nuvio-tv-interface` (gałąź `interface-rebuild`).
 - **Makiety** (canvas): https://claude.ai/artifact/7jmauaCFuQ5yLMHoCqK8cE.
   - Strona „Stara makieta IPTV (kopia)”: 17 ekranów z czasów forka, np. LiveTV, LiveTVRow, LiveTVFav, LiveTVDiscover, LiveTVOptions, PlayerLiveGroup, LiveTVGuide, LiveTVRegion, LiveTVSearch, PlayerLive, PlayerLiveDelay, PlayerLiveArchive, PlayerLiveError.
