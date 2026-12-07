@@ -18,6 +18,7 @@ class BoundedGuideCache(
     private val memoryRegulator: PhysicalMemoryRegulator,
     private val dbProvider: () -> OwnTVDatabase?,
     private val ftsIndexer: IncrementalEpgFtsIndexer,
+    private val extraStore: ExtEpgExtraStore = ExtEpgExtraStore(dbProvider),
 ) : ExtHooks.EpgExtHook {
 
     private data class Key(
@@ -46,8 +47,7 @@ class BoundedGuideCache(
 
     override fun filterDescription(storeId: Long, description: String?): String? {
         if (description.isNullOrBlank()) return null
-        // Keep full synopses for priority XMLTV / primary source; trim redundant secondary descriptions.
-        return if (storeId <= 0L || storeId == 1L) description else null
+        return if (description.length > 2_000) description.take(2_000) else description
     }
 
     @Suppress("DEPRECATION")
@@ -61,6 +61,20 @@ class BoundedGuideCache(
         invalidateAll()
         ftsIndexer.indexDeltaForSource(epgSourceId)
     }
+
+    override suspend fun hasExtrasForSource(sourceId: Long): Boolean =
+        extraStore.hasForSource(sourceId)
+
+    override suspend fun storeProgrammeExtras(records: List<ExtHooks.EpgExtraRecord>) =
+        extraStore.store(records)
+
+    override suspend fun loadProgrammeExtras(
+        pairs: List<Triple<Long, String, Long>>,
+    ): Map<String, ExtHooks.EpgExtraRecord> =
+        extraStore.load(pairs)
+
+    override suspend fun clearSourceExtras(sourceId: Long) =
+        extraStore.clearSource(sourceId)
 
     override suspend fun searchEpgFts(query: String, fromMs: Long, toMs: Long, limit: Int): List<EpgProgrammeEntity>? =
         ftsIndexer.search(query, fromMs, toMs, limit)
@@ -111,7 +125,8 @@ class BoundedGuideCache(
 
             conn.usePrepared(
                 """
-                SELECT id, sourceId, epgChannelId, startMs, stopMs, title, description
+                SELECT id, sourceId, epgChannelId, startMs, stopMs, title, description,
+                       categories, year, rating, lengthMin, episode
                 FROM epg_programmes
                 WHERE epgChannelId = ? AND stopMs > ? AND startMs < ?
                 ORDER BY startMs ASC
@@ -131,6 +146,11 @@ class BoundedGuideCache(
                             stopMs = stmt.getLong(4) + shiftMs,
                             title = stmt.getText(5),
                             description = if (stmt.isNull(6)) null else stmt.getText(6),
+                            categories = if (stmt.isNull(7)) null else stmt.getText(7),
+                            year = if (stmt.isNull(8)) null else stmt.getLong(8).toInt(),
+                            rating = if (stmt.isNull(9)) null else stmt.getText(9),
+                            lengthMin = if (stmt.isNull(10)) null else stmt.getLong(10).toInt(),
+                            episode = if (stmt.isNull(11)) null else stmt.getText(11),
                         ),
                     )
                 }

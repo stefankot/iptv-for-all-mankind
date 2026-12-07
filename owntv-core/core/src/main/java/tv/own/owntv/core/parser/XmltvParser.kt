@@ -161,8 +161,7 @@ object XmltvParser {
                         if (parser.name == "display-name" && displayName == null) {
                             displayName = readText(parser).trim().takeIf { it.isNotBlank() }
                         } else if (parser.name == "icon" && iconUrl == null) {
-                            iconUrl = parser.getAttributeValue(null, "src")?.trim()
-                                ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                            iconUrl = XmltvDetailRules.normalizeUrl(parser.getAttributeValue(null, "src"))
                         }
                     }
                     XmlPullParser.END_TAG -> if (parser.name == "channel") break
@@ -240,6 +239,8 @@ object XmltvParser {
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "programme" -> break
                         "rating" -> details?.inRating = false
+                        "star-rating" -> details?.inStarRating = false
+                        "credits" -> details?.inCredits = false
                     }
                     XmlPullParser.END_DOCUMENT -> break
                 }
@@ -256,9 +257,10 @@ object XmltvParser {
         }
         metrics.parseOrReadMs += SystemClock.elapsedRealtime() - parseStart
         if (channelId.isNotBlank() && startMs > 0 && stopMs > startMs) {
+            val resolvedDetails = details?.result(desc) ?: XmltvDetailRules.pltvFallbackDetails(desc)
             val callbackStart = SystemClock.elapsedRealtime()
             try {
-                onProgramme(channelId, startMs, stopMs, title.ifBlank { "—" }, desc, details?.result() ?: EpgDetails.NONE)
+                onProgramme(channelId, startMs, stopMs, title.ifBlank { "—" }, desc, resolvedDetails)
             } finally {
                 metrics.callbackMs += SystemClock.elapsedRealtime() - callbackStart
             }
@@ -274,8 +276,16 @@ object XmltvParser {
         private var rating: String? = null
         private var ratingSystem: String? = null
         var inRating = false
+        var inStarRating = false
+        var inCredits = false
         private var lengthMin: Int? = null
         private var episode: String? = null
+        private var iconUrl: String? = null
+        private var starRating: String? = null
+        private var country: String? = null
+        private var directors: ArrayList<String>? = null
+        private var actors: ArrayList<String>? = null
+        private var subTitle: String? = null
 
         suspend fun start(parser: XmlPullParser) {
             when (parser.name) {
@@ -288,8 +298,16 @@ object XmltvParser {
                     inRating = true
                     ratingSystem = parser.getAttributeValue(null, "system")
                 }
-                // <value> also sits inside <star-rating>; only the age rating's is wanted.
-                "value" -> if (inRating && rating == null) rating = XmltvDetailRules.rating(ratingSystem, readText(parser))
+                "star-rating" -> if (starRating == null) {
+                    inStarRating = true
+                }
+                "value" -> {
+                    if (inRating && rating == null) {
+                        rating = XmltvDetailRules.rating(ratingSystem, readText(parser))
+                    } else if (inStarRating && starRating == null) {
+                        starRating = XmltvDetailRules.starRating(readText(parser))
+                    }
+                }
                 "length" -> if (lengthMin == null) {
                     val units = parser.getAttributeValue(null, "units")
                     lengthMin = XmltvDetailRules.lengthMinutes(readText(parser), units)
@@ -300,15 +318,60 @@ object XmltvParser {
                     // xmltv_ns is normalised ("S1 E3"), so it wins over a broadcaster's own form.
                     if (parsed != null && (episode == null || system.equals("xmltv_ns", true))) episode = parsed
                 }
+                "icon" -> if (iconUrl == null) {
+                    iconUrl = XmltvDetailRules.normalizeUrl(parser.getAttributeValue(null, "src"))
+                }
+                "country" -> if (country == null) {
+                    country = XmltvDetailRules.country(readText(parser))
+                }
+                "sub-title" -> if (subTitle == null) {
+                    subTitle = EpgText.clean(readText(parser))
+                }
+                "credits" -> inCredits = true
+                "director" -> if (inCredits) {
+                    val text = readText(parser).trim().takeIf { it.isNotEmpty() } ?: return
+                    val list = directors ?: ArrayList<String>(2).also { directors = it }
+                    if (list.size < 4 && text !in list) list.add(text)
+                }
+                "actor" -> if (inCredits) {
+                    val text = readText(parser).trim().takeIf { it.isNotEmpty() } ?: return
+                    val list = actors ?: ArrayList<String>(8).also { actors = it }
+                    if (list.size < 12 && text !in list) list.add(text)
+                }
             }
         }
 
-        fun result(): EpgDetails =
-            if (categories == null && year == null && rating == null && lengthMin == null && episode == null) {
+        fun result(desc: String?): EpgDetails {
+            val pltv = if (categories == null || episode == null || year == null || rating == null || starRating == null) {
+                XmltvDetailRules.parsePltvDescMeta(desc)
+            } else null
+            val cats = categories?.let(XmltvDetailRules::categories) ?: pltv?.category?.let { XmltvDetailRules.categories(listOf(it)) }
+            val yr = year ?: pltv?.year
+            val age = rating ?: pltv?.ageRating
+            val ep = episode ?: pltv?.episode
+            val star = starRating ?: pltv?.starRating
+            val dirs = directors?.joinToString(", ")?.takeIf { it.isNotBlank() }
+            val acts = actors?.joinToString(" | ")?.takeIf { it.isNotBlank() }
+            return if (cats == null && yr == null && age == null && lengthMin == null && ep == null &&
+                iconUrl == null && star == null && country == null && dirs == null && acts == null && subTitle == null
+            ) {
                 EpgDetails.NONE
             } else {
-                EpgDetails(categories?.let(XmltvDetailRules::categories), year, rating, lengthMin, episode)
+                EpgDetails(
+                    categories = cats,
+                    year = yr,
+                    rating = age,
+                    lengthMin = lengthMin,
+                    episode = ep,
+                    iconUrl = iconUrl,
+                    starRating = star,
+                    country = country,
+                    directors = dirs,
+                    actors = acts,
+                    subTitle = subTitle,
+                )
             }
+        }
     }
 
 

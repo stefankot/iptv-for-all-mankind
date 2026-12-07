@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import pl.iptv.owntv.uinuvio.engine.KeFreeChannels
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
 import pl.iptv.owntv.uinuvio.engine.NuvioErrorKind
 import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
@@ -27,7 +29,12 @@ import pl.iptv.owntv.uinuvio.engine.NuvioPlayerSnapshot
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
 import pl.iptv.owntv.uinuvio.engine.NuvioRamGuard
 import pl.iptv.owntv.uinuvio.engine.NuvioTrackOption
+import tv.own.owntv.core.database.dao.ProfileDao
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
+import tv.own.owntv.core.epg.EpgSourceStore
+import tv.own.owntv.core.settings.SettingsRepository
+import tv.own.owntv.core.setup.SourceImporter
+import tv.own.owntv.core.sync.work.EpgSyncScheduler
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.player.ExoPreviewSurface
 import tv.own.owntv.player.MpvPlaybackEngine
@@ -49,11 +56,23 @@ fun rememberAppNuvioPlaybackBridge(
     onSwitchToClassicUi: () -> Unit,
 ): NuvioPlaybackBridge {
     val scope = rememberCoroutineScope()
+    val appCtx = LocalContext.current.applicationContext
+    val importer: SourceImporter = org.koin.compose.koinInject()
+    val profileDao: ProfileDao = org.koin.compose.koinInject()
+    val settingsRepo: SettingsRepository = org.koin.compose.koinInject()
+    val epgSourceStore: EpgSourceStore = org.koin.compose.koinInject()
+    val epgSyncScheduler: EpgSyncScheduler = org.koin.compose.koinInject()
     val bridge = remember(liveVm, repo, ramGuard) {
         AppNuvioPlaybackBridge(
+            appContext = appCtx,
             liveVm = liveVm,
             repo = repo,
             ramGuard = ramGuard,
+            importer = importer,
+            profileDao = profileDao,
+            settingsRepo = settingsRepo,
+            epgSourceStore = epgSourceStore,
+            epgSyncScheduler = epgSyncScheduler,
             scope = scope,
             onClassicSources = onOpenClassicSources,
             onClassicSettings = onOpenClassicSettings,
@@ -131,9 +150,15 @@ fun rememberAppNuvioPlaybackBridge(
 }
 
 private class AppNuvioPlaybackBridge(
+    private val appContext: android.content.Context,
     private val liveVm: LiveViewModel,
     private val repo: NuvioEngineRepository,
     private val ramGuard: NuvioRamGuard,
+    private val importer: SourceImporter,
+    private val profileDao: ProfileDao,
+    private val settingsRepo: SettingsRepository,
+    private val epgSourceStore: EpgSourceStore,
+    private val epgSyncScheduler: EpgSyncScheduler,
     private val scope: kotlinx.coroutines.CoroutineScope,
     private val onClassicSources: () -> Unit,
     private val onClassicSettings: () -> Unit,
@@ -320,6 +345,39 @@ private class AppNuvioPlaybackBridge(
         liveVm.player.stop()
         onClassicUi()
     }
+
+    override suspend fun importFreeChannels(presetId: String): Boolean = runCatching {
+        val preset = KeFreeChannels.presets.firstOrNull { it.id == presetId } ?: return false
+        val pid = withContext(Dispatchers.IO) {
+            profileDao.resolveExistingProfileId(settingsRepo.activeProfileId.first())
+        } ?: return false
+        val sourceUrl = if (preset.id == KeFreeChannels.PRESET_KE_BROADCASTERS) {
+            withContext(Dispatchers.IO) { KeFreeChannels.materializeBroadcastersPlaylist(appContext) }
+        } else {
+            preset.url
+        }
+        importer.useProfile(pid)
+        importer.m3u(
+            name = preset.defaultName,
+            url = sourceUrl,
+            epgUrl = preset.pairedEpgUrl,
+        )
+        val ok = importer.state.value is SourceImporter.ImportState.Success
+        if (ok && preset.pairedEpgUrl.isNotBlank()) {
+            val epg = epgSourceStore.ensure(preset.defaultName + " EPG", preset.pairedEpgUrl)
+            settingsRepo.setEpgUseLogos(epg.id, true)
+            epgSyncScheduler.enqueueSync(epg.id, "nuvio_free_add")
+        }
+        ok
+    }.getOrDefault(false)
+
+    override suspend fun importEpgOvhFeed(feedId: String): Boolean = runCatching {
+        val preset = KeFreeChannels.epgPresets.firstOrNull { it.id == feedId } ?: return false
+        val epg = epgSourceStore.ensure(preset.defaultName, preset.url)
+        settingsRepo.setEpgUseLogos(epg.id, true)
+        epgSyncScheduler.enqueueSync(epg.id, "nuvio_epg_ovh")
+        true
+    }.getOrDefault(false)
 
     @Composable
     override fun PlayerSurface(modifier: Modifier) {

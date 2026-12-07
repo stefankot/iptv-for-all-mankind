@@ -46,11 +46,29 @@ object ExtHooks {
         fun skipUncompressedEpgCache(context: Context): Boolean = false
     }
 
+    data class EpgExtraRecord(
+        val sourceId: Long,
+        val epgChannelId: String,
+        val startMs: Long,
+        val iconUrl: String? = null,
+        val starRating: String? = null,
+        val country: String? = null,
+        val directors: String? = null,
+        val actors: String? = null,
+        val subTitle: String? = null,
+    )
+
     interface EpgExtHook {
         fun acceptProgrammeTitle(title: String): Boolean = true
         fun filterDescription(storeId: Long, description: String?): String? = description
         fun onTrimMemory(level: Int) = Unit
         suspend fun onEpgSynced(epgSourceId: Long) = Unit
+        suspend fun hasExtrasForSource(sourceId: Long): Boolean = true
+        suspend fun storeProgrammeExtras(records: List<EpgExtraRecord>) = Unit
+        suspend fun loadProgrammeExtras(
+            pairs: List<Triple<Long, String, Long>>,
+        ): Map<String, EpgExtraRecord> = emptyMap()
+        suspend fun clearSourceExtras(sourceId: Long) = Unit
         suspend fun searchEpgFts(query: String, fromMs: Long, toMs: Long, limit: Int): List<EpgProgrammeEntity>? = null
         suspend fun cachedGuideRow(
             channel: ChannelEntity,

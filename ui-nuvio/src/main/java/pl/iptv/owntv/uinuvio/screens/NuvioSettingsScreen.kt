@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +52,8 @@ import pl.iptv.owntv.uinuvio.ds.NuvioText
 import pl.iptv.owntv.uinuvio.ds.NuvioTextVariant
 import pl.iptv.owntv.uinuvio.ds.NuvioTone
 import pl.iptv.owntv.uinuvio.ds.NuvioTrailing
+import pl.iptv.owntv.uinuvio.engine.KeFreeChannels
+import pl.iptv.owntv.uinuvio.engine.NuvioPlaybackBridge
 import pl.iptv.owntv.uinuvio.engine.NuvioStartDestination
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
 import tv.own.owntv.core.database.OwnTVDatabase
@@ -68,6 +71,7 @@ private data class ExtTelemetryState(
 @Composable
 fun NuvioSettingsScreen(
     stateStore: NuvioStateStore,
+    bridge: NuvioPlaybackBridge,
     memoryRegulator: PhysicalMemoryRegulator,
     router: FailoverAndArchiveRouter,
     liveMerger: LiveUnionFindMerger,
@@ -91,6 +95,7 @@ fun NuvioSettingsScreen(
     var discoverRowsOpen by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var telemetry by remember { mutableStateOf<ExtTelemetryState?>(null) }
+    var freeStatusText by remember { mutableStateOf<String?>(null) }
     val firstFocus = remember { FocusRequester() }
 
     BackHandler(onBack = { if (countryOpen) countryOpen = false else onBack() })
@@ -339,6 +344,65 @@ fun NuvioSettingsScreen(
                                     vodMerger.rebuildVodGroups()
                                 }
                             }
+                            working = false
+                            refreshTick++
+                        }
+                    },
+                )
+            }
+
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_sec_free),
+                    kind = NuvioRowKind.Header,
+                    onClick = null,
+                )
+            }
+            freeStatusText?.let { msg ->
+                item {
+                    NuvioText(
+                        text = msg,
+                        variant = NuvioTextVariant.BodySmall,
+                        tone = NuvioTone.Secondary,
+                    )
+                }
+            }
+            items(KeFreeChannels.presets, key = { "free_${it.id}" }) { preset ->
+                val title = stringResource(preset.labelRes)
+                val okMsg = stringResource(R.string.nuvio_free_status_ok, preset.defaultName)
+                val failMsg = stringResource(R.string.nuvio_free_status_fail, preset.defaultName)
+                NuvioListRow(
+                    label = title,
+                    icon = "tv",
+                    kind = NuvioRowKind.Setting,
+                    enabled = !working,
+                    onClick = {
+                        if (working) return@NuvioListRow
+                        working = true
+                        scope.launch {
+                            val ok = bridge.importFreeChannels(preset.id)
+                            freeStatusText = if (ok) okMsg else failMsg
+                            working = false
+                            refreshTick++
+                        }
+                    },
+                )
+            }
+            items(KeFreeChannels.epgPresets.take(2), key = { "epg_${it.id}" }) { preset ->
+                val title = stringResource(preset.labelRes)
+                val okMsg = stringResource(R.string.nuvio_free_status_ok, preset.defaultName)
+                val failMsg = stringResource(R.string.nuvio_free_status_fail, preset.defaultName)
+                NuvioListRow(
+                    label = title,
+                    icon = "guide",
+                    kind = NuvioRowKind.Setting,
+                    enabled = !working,
+                    onClick = {
+                        if (working) return@NuvioListRow
+                        working = true
+                        scope.launch {
+                            val ok = bridge.importEpgOvhFeed(preset.id)
+                            freeStatusText = if (ok) okMsg else failMsg
                             working = false
                             refreshTick++
                         }

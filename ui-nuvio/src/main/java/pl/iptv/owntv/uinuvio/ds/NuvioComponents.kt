@@ -413,6 +413,8 @@ fun NuvioMediaCard(
                 alt = title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
+                decodeWidth = width,
+                decodeHeight = height,
                 fallback = {
                     if (!logoUrl.isNullOrBlank()) {
                         NuvioMedia(
@@ -420,6 +422,8 @@ fun NuvioMediaCard(
                             alt = channelFallbackLabel ?: title,
                             modifier = Modifier.size(width * 0.56f, height * 0.45f),
                             contentScale = ContentScale.Fit,
+                            decodeWidth = width * 0.56f,
+                            decodeHeight = height * 0.45f,
                             fallback = {
                                 Text(
                                     text = channelFallbackLabel ?: title,

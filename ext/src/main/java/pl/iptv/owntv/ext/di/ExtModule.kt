@@ -8,6 +8,7 @@ import org.koin.dsl.module
 import pl.iptv.owntv.ext.backup.DriveSyncAdapter
 import pl.iptv.owntv.ext.db.ExtSchemaCallback
 import pl.iptv.owntv.ext.epg.BoundedGuideCache
+import pl.iptv.owntv.ext.epg.ExtEpgExtraStore
 import pl.iptv.owntv.ext.epg.IncrementalEpgFtsIndexer
 import pl.iptv.owntv.ext.memory.PhysicalMemoryRegulator
 import pl.iptv.owntv.ext.merge.LiveUnionFindMerger
@@ -30,7 +31,8 @@ val extModule = module {
     single { LiveUnionFindMerger(dbProvider = { getOrNull<OwnTVDatabase>() }) }
     single { VodSqlStreamMerger(dbProvider = { getOrNull<OwnTVDatabase>() }) }
     single { IncrementalEpgFtsIndexer(dbProvider = { getOrNull<OwnTVDatabase>() }) }
-    single { BoundedGuideCache(get(), dbProvider = { getOrNull<OwnTVDatabase>() }, ftsIndexer = get()) }
+    single { ExtEpgExtraStore(dbProvider = { getOrNull<OwnTVDatabase>() }) }
+    single { BoundedGuideCache(get(), dbProvider = { getOrNull<OwnTVDatabase>() }, ftsIndexer = get(), extraStore = get()) }
     single { FailoverAndArchiveRouter(dbProvider = { getOrNull<OwnTVDatabase>() }) }
     single { StreamHubBridge() }
     single { DriveSyncAdapter(dbProvider = { getOrNull<OwnTVDatabase>() }, vault = get(), router = get()) }

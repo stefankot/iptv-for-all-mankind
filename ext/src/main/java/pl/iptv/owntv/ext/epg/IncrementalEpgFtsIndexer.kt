@@ -176,7 +176,45 @@ class IncrementalEpgFtsIndexer(
             }
         }
         results.sortBy { it.startMs }
-        return if (results.size > limit) results.subList(0, limit) else results
+        val trimmed = if (results.size > limit) results.subList(0, limit) else results
+        if (trimmed.isEmpty()) return trimmed
+        val ids = trimmed.map { it.id }.distinct()
+        val hydrated = HashMap<Long, EpgProgrammeEntity>(ids.size)
+        runCatching {
+            db.useReaderConnection { conn ->
+                ids.chunked(200).forEach { chunk ->
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    conn.usePrepared(
+                        """
+                        SELECT id, sourceId, epgChannelId, startMs, stopMs, title, description,
+                               categories, year, rating, lengthMin, episode
+                        FROM epg_programmes
+                        WHERE id IN ($placeholders)
+                        """.trimIndent(),
+                    ) { stmt ->
+                        chunk.forEachIndexed { idx, id -> stmt.bindLong(idx + 1, id) }
+                        while (stmt.step()) {
+                            val row = EpgProgrammeEntity(
+                                id = stmt.getLong(0),
+                                sourceId = stmt.getLong(1),
+                                epgChannelId = stmt.getText(2),
+                                startMs = stmt.getLong(3),
+                                stopMs = stmt.getLong(4),
+                                title = stmt.getText(5),
+                                description = if (stmt.isNull(6)) null else stmt.getText(6),
+                                categories = if (stmt.isNull(7)) null else stmt.getText(7),
+                                year = if (stmt.isNull(8)) null else stmt.getLong(8).toInt(),
+                                rating = if (stmt.isNull(9)) null else stmt.getText(9),
+                                lengthMin = if (stmt.isNull(10)) null else stmt.getLong(10).toInt(),
+                                episode = if (stmt.isNull(11)) null else stmt.getText(11),
+                            )
+                            hydrated[row.id] = row
+                        }
+                    }
+                }
+            }
+        }
+        return trimmed.map { hydrated[it.id] ?: it }
     }
 
     companion object {

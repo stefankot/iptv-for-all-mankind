@@ -208,6 +208,21 @@ class ExtSchemaCallback(
                 updated_at INTEGER NOT NULL
             )
             """.trimIndent(),
+            """
+            CREATE TABLE IF NOT EXISTS ext_epg_extra (
+                source_id INTEGER NOT NULL,
+                epg_channel_id TEXT NOT NULL,
+                start_ms INTEGER NOT NULL,
+                icon_url TEXT,
+                star_rating TEXT,
+                country TEXT,
+                directors TEXT,
+                actors TEXT,
+                sub_title TEXT,
+                PRIMARY KEY (source_id, epg_channel_id, start_ms)
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS idx_ext_epg_extra_lookup ON ext_epg_extra(epg_channel_id, start_ms)",
         )
     }
 }

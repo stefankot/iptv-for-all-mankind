@@ -40,6 +40,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
 
 enum class NuvioFocusStyle { Card, Button, Fill }
 
@@ -255,13 +260,37 @@ fun NuvioMedia(
     modifier: Modifier = Modifier,
     alt: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
+    decodeWidth: Dp = Dp.Unspecified,
+    decodeHeight: Dp = Dp.Unspecified,
     fallback: @Composable BoxScope.() -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val wPx = remember(decodeWidth, density) {
+        if (decodeWidth != Dp.Unspecified) with(density) { decodeWidth.roundToPx() }.coerceAtLeast(64) else 0
+    }
+    val hPx = remember(decodeHeight, density) {
+        if (decodeHeight != Dp.Unspecified) with(density) { decodeHeight.roundToPx() }.coerceAtLeast(64) else 0
+    }
+    val model = remember(src, wPx, hPx, contentScale) {
+        if (src is String) {
+            ImageRequest.Builder(context)
+                .data(src)
+                .apply {
+                    if (wPx > 0 && hPx > 0) size(wPx, hPx)
+                    precision(Precision.INEXACT)
+                    scale(if (contentScale == ContentScale.Fit) Scale.FIT else Scale.FILL)
+                }
+                .build()
+        } else {
+            src
+        }
+    }
     var failed by remember(src) { mutableStateOf(src == null) }
     Box(modifier, contentAlignment = Alignment.Center) {
-        if (!failed && src != null) {
+        if (!failed && model != null) {
             AsyncImage(
-                model = src,
+                model = model,
                 contentDescription = alt,
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),

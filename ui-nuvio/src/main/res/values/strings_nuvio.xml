@@ -235,4 +235,13 @@
     <string name="nuvio_player_archive_left_days">%1$d d %2$d godz.</string>
     <string name="nuvio_player_archive_left_hours">%1$d godz. %2$d min</string>
     <string name="nuvio_player_archive_left_mins">%1$d min</string>
+    <string name="nuvio_settings_sec_free">Darmowe kanały (iptv-org / KE) i EPG.OVH</string>
+    <string name="nuvio_free_pl">Dodaj darmowe polskie kanały (iptv-org PL)</string>
+    <string name="nuvio_free_world">Dodaj darmowe kanały ze świata (iptv-org)</string>
+    <string name="nuvio_free_broadcasters">Dodaj publiczne kanały startowe (KE Broadcasters)</string>
+    <string name="nuvio_epg_preset_plar">Dodaj / odśwież EPG.OVH Archiwum + Obsada (plar.gz)</string>
+    <string name="nuvio_epg_preset_pltv">Dodaj / odśwież EPG.OVH Oceny i Kategorie (pltv.gz)</string>
+    <string name="nuvio_epg_preset_pl">Dodaj / odśwież EPG.OVH Polska (pl.gz)</string>
+    <string name="nuvio_free_status_ok">Dodano źródło: %1$s</string>
+    <string name="nuvio_free_status_fail">Nie udało się pobrać źródła: %1$s</string>
 </resources>

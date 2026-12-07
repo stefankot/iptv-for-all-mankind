@@ -17,6 +17,9 @@ import tv.own.owntv.core.database.entity.SourceEntity
 import tv.own.owntv.core.database.entity.nameKeyOf
 import tv.own.owntv.core.epg.EpgMatcher
 import tv.own.owntv.core.epg.displayLogoUrl
+import tv.own.owntv.core.ext.ExtHooks
+import tv.own.owntv.core.parser.EpgDetails
+import tv.own.owntv.core.parser.XmltvDetailRules
 import tv.own.owntv.core.settings.SettingsRepository
 import java.text.Normalizer
 import java.util.Locale
@@ -538,7 +541,7 @@ class NuvioEngineRepository(
             val rows = guideCache.cachedGuideRow(rawEntity.copy(epgChannelId = winLower), winLower, fromMs, toMs, withDescription) {
                 queryEpgDirect(win, winLower, fromMs, toMs, withDescription)
             }
-            return@withContext rows.map { it.toNuvioProgramme(channel.categoryName, hideSports) }
+            return@withContext rows.toNuvioProgrammes(channel.categoryName, channel.logoUrl, hideSports)
                 .distinctBy { it.startMs to it.title }
         }
 
@@ -574,7 +577,7 @@ class NuvioEngineRepository(
             Log.i(TAG, "EPG_MATCH ch='${channel.displayName}' own='${channel.epgChannelId}' norm='$nameNorm' cands=${candidates.take(5)} hits=${matchedRows.size}")
         }
         if (matchedRows.isEmpty()) return@withContext emptyList()
-        matchedRows.map { it.toNuvioProgramme(channel.categoryName, hideSports) }
+        matchedRows.toNuvioProgrammes(channel.categoryName, channel.logoUrl, hideSports)
             .distinctBy { it.startMs to it.title }
     }
 
@@ -657,8 +660,11 @@ class NuvioEngineRepository(
     ): List<EpgProgrammeEntity> {
         val keys = if (epgKeyLower == epgIdRaw) listOf(epgKeyLower) else listOf(epgKeyLower, epgIdRaw)
         val lookbackStart = fromMs - 86_400_000L
-        val cols = if (withDescription) "id, sourceId, epgChannelId, startMs, stopMs, title, description"
-        else "id, sourceId, epgChannelId, startMs, stopMs, title, NULL"
+        val cols = if (withDescription) {
+            "id, sourceId, epgChannelId, startMs, stopMs, title, description, categories, year, rating, lengthMin, episode"
+        } else {
+            "id, sourceId, epgChannelId, startMs, stopMs, title, NULL, categories, year, rating, lengthMin, episode"
+        }
         val list = ArrayList<EpgProgrammeEntity>(24)
         db.useReaderConnection { conn ->
             for (k in keys) {
@@ -686,6 +692,11 @@ class NuvioEngineRepository(
                                 stopMs = stmt.getLong(4),
                                 title = stmt.getText(5),
                                 description = if (stmt.isNull(6)) null else stmt.getText(6),
+                                categories = if (stmt.isNull(7)) null else stmt.getText(7),
+                                year = if (stmt.isNull(8)) null else stmt.getLong(8).toInt(),
+                                rating = if (stmt.isNull(9)) null else stmt.getText(9),
+                                lengthMin = if (stmt.isNull(10)) null else stmt.getLong(10).toInt(),
+                                episode = if (stmt.isNull(11)) null else stmt.getText(11),
                             ),
                         )
                     }
@@ -752,9 +763,15 @@ class NuvioEngineRepository(
                 }
             }
         }
+        val extrasByKey = loadExtrasFor(hits)
         return hits.mapNotNull { prog ->
             val ch = channelByEpg[prog.epgChannelId.trim().lowercase(Locale.ROOT)] ?: return@mapNotNull null
-            ch to prog.toNuvioProgramme(ch.categoryName, hideSports)
+            ch to prog.toNuvioProgramme(
+                channelCategory = ch.categoryName,
+                channelLogo = ch.logoUrl,
+                hideSportsScores = hideSports,
+                extra = extrasByKey["${prog.sourceId}|${prog.epgChannelId}|${prog.startMs}"],
+            )
         }.distinctBy { Triple(it.first.id, it.second.startMs, it.second.title) }
     }
 
@@ -966,9 +983,36 @@ class NuvioEngineRepository(
         )
     }
 
+    private suspend fun loadExtrasFor(
+        rows: List<EpgProgrammeEntity>,
+    ): Map<String, ExtHooks.EpgExtraRecord> {
+        if (rows.isEmpty()) return emptyMap()
+        val pairs = rows.map { Triple(it.sourceId, it.epgChannelId, it.startMs) }
+        return runCatching { ExtHooks.epg.loadProgrammeExtras(pairs) }.getOrDefault(emptyMap())
+    }
+
+    private suspend fun List<EpgProgrammeEntity>.toNuvioProgrammes(
+        channelCategory: String?,
+        channelLogo: String?,
+        hideSportsScores: Boolean,
+    ): List<NuvioProgramme> {
+        if (isEmpty()) return emptyList()
+        val extras = loadExtrasFor(this)
+        return map { row ->
+            row.toNuvioProgramme(
+                channelCategory = channelCategory,
+                channelLogo = channelLogo,
+                hideSportsScores = hideSportsScores,
+                extra = extras["${row.sourceId}|${row.epgChannelId}|${row.startMs}"],
+            )
+        }
+    }
+
     private fun EpgProgrammeEntity.toNuvioProgramme(
         channelCategory: String?,
+        channelLogo: String? = null,
         hideSportsScores: Boolean,
+        extra: ExtHooks.EpgExtraRecord? = null,
     ): NuvioProgramme {
         val cleanDesc = NuvioProgrammeDecorators.cleanHtml(description)
         val cleanTitleBase = NuvioProgrammeDecorators.cleanHtml(title) ?: title
@@ -979,6 +1023,18 @@ class NuvioEngineRepository(
         val shownDesc = if (sports && hideSportsScores && cleanDesc != null) {
             NuvioProgrammeDecorators.maskSportsText(cleanDesc, MASK_SCORE)
         } else cleanDesc
+        val pltv = XmltvDetailRules.parsePltvDescMeta(cleanDesc)
+        val progCats = categories?.split(EpgDetails.CATEGORY_SEPARATOR)
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+            .ifEmpty { listOfNotNull(pltv?.category) }
+        val resolvedCategory = progCats.firstOrNull() ?: channelCategory
+        val resolvedEpisode = NuvioTitleNormalizer.extractEpisodeLabel(cleanTitleBase)
+            ?: episode?.let { NuvioTitleNormalizer.formatXmltvEpisode(it) }
+            ?: pltv?.episode
+        val dirList = extra?.directors?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val actList = extra?.actors?.split("|")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
         return NuvioProgramme(
             id = id,
             sourceId = sourceId,
@@ -987,12 +1043,23 @@ class NuvioEngineRepository(
             stopMs = stopMs,
             title = shownTitle,
             description = shownDesc,
-            category = channelCategory,
-            episodeLabel = NuvioTitleNormalizer.extractEpisodeLabel(cleanTitleBase),
+            category = resolvedCategory,
+            categories = progCats,
+            episodeLabel = resolvedEpisode,
+            imageUrl = extra?.iconUrl,
             hasSubtitles = NuvioProgrammeDecorators.hasSubtitles(cleanTitleBase, cleanDesc),
             hasAudioDescription = NuvioProgrammeDecorators.hasAudioDescription(cleanTitleBase, cleanDesc),
             hasSignLanguage = NuvioProgrammeDecorators.hasSignLanguage(cleanTitleBase, cleanDesc),
             isSports = sports,
+            year = year ?: pltv?.year,
+            ageRating = rating ?: pltv?.ageRating,
+            starRating = extra?.starRating ?: pltv?.starRating,
+            lengthMin = lengthMin,
+            country = extra?.country,
+            directors = dirList,
+            actors = actList,
+            subTitle = extra?.subTitle,
+            channelIconUrl = channelLogo,
         )
     }
 
@@ -1029,5 +1096,52 @@ object NuvioTitleNormalizer {
             return "O${m.groupValues[1]}"
         }
         return null
+    }
+
+    fun formatXmltvEpisode(raw: String): String? {
+        val t = raw.trim().takeIf { it.isNotEmpty() } ?: return null
+        S_E_RX.find(t)?.let { m ->
+            return "S${m.groupValues[1].toInt()} · O${m.groupValues[2].toInt()}"
+        }
+        val mSpaced = Regex("""^S(\d+)\s+E(\d+)$""", RegexOption.IGNORE_CASE).matchEntire(t)
+        if (mSpaced != null) {
+            return "S${mSpaced.groupValues[1].toInt()} · O${mSpaced.groupValues[2].toInt()}"
+        }
+        val mEp = Regex("""^E(\d+)$""", RegexOption.IGNORE_CASE).matchEntire(t)
+        if (mEp != null) {
+            return "O${mEp.groupValues[1].toInt()}"
+        }
+        return t
+    }
+
+    private val BROADCAST_PREFIX_RX = Regex(
+        """^(?:FILM|SERIAL|PREMIERA|DOKUMENT|ANIMACJA|KOMEDIA|DRAMAT|HORROR|THRILLER|REPORTAŻ|REPORTAZ|KINO(?:\s+NOCNE|\s+AKCJI|\s+FAMILIJNE)?|MAGAZYN|SPECJALNY)\s*:\s*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val TRAILING_ROMAN_OR_NUM_RX = Regex("""\s+(?:[IVX]{1,4}|\d{1,2})\s*$""")
+
+    fun norm(raw: String): String =
+        java.text.Normalizer.normalize(raw.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+            .replace(Regex("""\p{M}+"""), "")
+            .replace('ł', 'l')
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+
+    fun coverSearchQueries(raw: String): List<String> {
+        val strippedPrefix = BROADCAST_PREFIX_RX.replace(raw.trim(), "")
+        val out = LinkedHashSet<String>(6)
+        fun addIfValid(s: String?) {
+            val cleaned = s?.replace(Regex("""\s+"""), " ")?.trim()?.trim('-', ':', ',', '·', '|')
+            if (!cleaned.isNullOrEmpty() && cleaned.length >= 3) out.add(cleaned)
+        }
+        val base1 = baseSeriesTitle(strippedPrefix)
+        addIfValid(base1)
+        val colonLeft = strippedPrefix.split(Regex("""\s[-–—:|]\s|:\s""")).firstOrNull()?.let { baseSeriesTitle(it) }
+        addIfValid(colonLeft)
+        val noTailNum = colonLeft?.let { TRAILING_ROMAN_OR_NUM_RX.replace(it, "") } ?: TRAILING_ROMAN_OR_NUM_RX.replace(base1, "")
+        addIfValid(noTailNum)
+        val rawBase = baseSeriesTitle(raw)
+        addIfValid(rawBase)
+        return out.toList()
     }
 }

@@ -189,12 +189,11 @@ fun NuvioDiscoverScreen(
         delay(50L)
         runCatching { firstFocus.requestFocus() }
 
-        // Do-uzupelnienie okladek w tle (Semaphore(3) wewnatrz CoverResolvera).
-        val allVisible = (resumeTiles + newEpsTiles + favTiles + liveTiles + eveningTiles + archiveTiles + followedTiles).take(28)
-        for (t in allVisible) {
-            val pr = t.programme ?: continue
-            val url = coverResolver.resolveCover(t.channel, pr)
-            if (!url.isNullOrBlank()) resolvedCovers[t.key] = url
+        val allVisible = (resumeTiles + newEpsTiles + favTiles + liveTiles + eveningTiles + archiveTiles + followedTiles).take(48)
+        coverResolver.resolveAndPrefetchTiles(allVisible, viewportCount = 12) { updated ->
+            val next = LinkedHashMap<String, String>(updated.size)
+            updated.forEach { t -> t.resolvedImageUrl?.takeIf { it.isNotBlank() }?.let { next[t.key] = it } }
+            if (next.isNotEmpty()) resolvedCovers = resolvedCovers + next
         }
     }
 

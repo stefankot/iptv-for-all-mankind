@@ -95,6 +95,8 @@ interface NuvioPlaybackBridge {
     fun openClassicSources()
     fun openClassicSettings()
     fun switchToClassicUi()
+    suspend fun importFreeChannels(presetId: String): Boolean = false
+    suspend fun importEpgOvhFeed(feedId: String): Boolean = false
 
     @Composable
     fun PlayerSurface(modifier: Modifier)

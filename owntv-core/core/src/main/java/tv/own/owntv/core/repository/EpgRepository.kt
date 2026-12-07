@@ -372,6 +372,8 @@ class EpgRepository(
         val file = cacheFile(storeId)
         val tmpFile = tempCacheFile(storeId)
         sweepOrphanedTempCaches(now)
+        val extraBuffer = ArrayList<tv.own.owntv.core.ext.ExtHooks.EpgExtraRecord>(chunkSize)
+        val backfillExtras = !tv.own.owntv.core.ext.ExtHooks.epg.hasExtrasForSource(storeId)
         suspend fun storeProgrammes(batch: List<EpgProgrammeEntity>) {
             if (batch.isEmpty()) return
             val startedAt = SystemClock.elapsedRealtime()
@@ -382,6 +384,12 @@ class EpgRepository(
                 "EpgRepository",
                 "EPG batch store sourceId=$storeId rows=${batch.size} writeMs=$batchMs",
             )
+        }
+        suspend fun flushExtras() {
+            if (extraBuffer.isEmpty()) return
+            val copy = extraBuffer.toList()
+            extraBuffer.clear()
+            tv.own.owntv.core.ext.ExtHooks.epg.storeProgrammeExtras(copy)
         }
         // One per sync: drops a feed's second copy of a programme before it is written (FeedDedupe).
         val feedDedupe = FeedDedupe()
@@ -441,20 +449,85 @@ class EpgRepository(
                                         is ProgrammeDecision.New -> {
                                             buffer.add(programme.copy(contentHash = hash))
                                             inserted++
+                                            if (details.hasExtras) {
+                                                extraBuffer.add(
+                                                    tv.own.owntv.core.ext.ExtHooks.EpgExtraRecord(
+                                                        sourceId = storeId,
+                                                        epgChannelId = key,
+                                                        startMs = startMs,
+                                                        iconUrl = details.iconUrl,
+                                                        starRating = details.starRating,
+                                                        country = details.country,
+                                                        directors = details.directors,
+                                                        actors = details.actors,
+                                                        subTitle = details.subTitle,
+                                                    ),
+                                                )
+                                            }
                                         }
                                         is ProgrammeDecision.Changed -> {
                                             buffer.add(programme.copy(id = decision.id, contentHash = hash))
                                             updated++
+                                            if (details.hasExtras) {
+                                                extraBuffer.add(
+                                                    tv.own.owntv.core.ext.ExtHooks.EpgExtraRecord(
+                                                        sourceId = storeId,
+                                                        epgChannelId = key,
+                                                        startMs = startMs,
+                                                        iconUrl = details.iconUrl,
+                                                        starRating = details.starRating,
+                                                        country = details.country,
+                                                        directors = details.directors,
+                                                        actors = details.actors,
+                                                        subTitle = details.subTitle,
+                                                    ),
+                                                )
+                                            }
                                         }
-                                        ProgrammeDecision.Unchanged -> skipped++
+                                        ProgrammeDecision.Unchanged -> {
+                                            skipped++
+                                            if (backfillExtras && details.hasExtras) {
+                                                extraBuffer.add(
+                                                    tv.own.owntv.core.ext.ExtHooks.EpgExtraRecord(
+                                                        sourceId = storeId,
+                                                        epgChannelId = key,
+                                                        startMs = startMs,
+                                                        iconUrl = details.iconUrl,
+                                                        starRating = details.starRating,
+                                                        country = details.country,
+                                                        directors = details.directors,
+                                                        actors = details.actors,
+                                                        subTitle = details.subTitle,
+                                                    ),
+                                                )
+                                            }
+                                        }
                                         // Over the memory cap (or duplicate-in-feed fallback): write through —
                                         // the unique (sourceId, epgChannelId, startMs) index + REPLACE dedupe.
                                         ProgrammeDecision.WriteThrough -> {
                                             buffer.add(programme.copy(contentHash = hash))
                                             inserted++
+                                            if (details.hasExtras) {
+                                                extraBuffer.add(
+                                                    tv.own.owntv.core.ext.ExtHooks.EpgExtraRecord(
+                                                        sourceId = storeId,
+                                                        epgChannelId = key,
+                                                        startMs = startMs,
+                                                        iconUrl = details.iconUrl,
+                                                        starRating = details.starRating,
+                                                        country = details.country,
+                                                        directors = details.directors,
+                                                        actors = details.actors,
+                                                        subTitle = details.subTitle,
+                                                    ),
+                                                )
+                                            }
                                         }
                                     }
                                     processedCount++
+                                    if (extraBuffer.size >= chunkSize) {
+                                        flushExtras()
+                                    }
                                     if (buffer.size >= chunkSize) {
                                         val batchSize = buffer.size
                                         storeProgrammes(buffer.toList())
@@ -476,6 +549,7 @@ class EpgRepository(
                     writtenCount += batchSize
                     buffer.clear()
                 }
+                flushExtras()
                 if (channels.isNotEmpty()) {
                     val channelsStartedAt = SystemClock.elapsedRealtime()
                     epgDao.upsertChannels(channels.values.toList())
@@ -791,6 +865,7 @@ class EpgRepository(
         }
         val storeIds = storeFiles.map { it.first }
         val collected = HashMap<String, MutableList<EpgProgrammeEntity>>()
+        val collectedExtras = ArrayList<tv.own.owntv.core.ext.ExtHooks.EpgExtraRecord>()
         for ((storeId, file) in storeFiles) {
             var foundHere = 0
             val feedDedupe = FeedDedupe()
@@ -804,6 +879,21 @@ class EpgRepository(
                             if (key in keys && stopMs > pastCutoffFor(key) && startMs < to && feedDedupe.accept(key, startMs, stopMs, title)) {
                                 collected.getOrPut(key) { ArrayList() }
                                     .add(EpgProgrammeEntity(sourceId = storeId, epgChannelId = key, startMs = startMs, stopMs = stopMs, title = title, description = desc).withDetails(details))
+                                if (details.hasExtras) {
+                                    collectedExtras.add(
+                                        tv.own.owntv.core.ext.ExtHooks.EpgExtraRecord(
+                                            sourceId = storeId,
+                                            epgChannelId = key,
+                                            startMs = startMs,
+                                            iconUrl = details.iconUrl,
+                                            starRating = details.starRating,
+                                            country = details.country,
+                                            directors = details.directors,
+                                            actors = details.actors,
+                                            subTitle = details.subTitle,
+                                        ),
+                                    )
+                                }
                                 foundHere++
                             }
                         },
@@ -819,6 +909,9 @@ class EpgRepository(
             epgDao.clearChannelForSources(key, storeIds)
             rows.chunked(QUERY_CHUNK).forEach { epgDao.upsertProgrammes(it) }
             filled += key
+        }
+        if (collectedExtras.isNotEmpty()) {
+            collectedExtras.chunked(QUERY_CHUNK).forEach { tv.own.owntv.core.ext.ExtHooks.epg.storeProgrammeExtras(it) }
         }
         // Only the ids the cache actually yielded programmes for count as handled. A fresh cache that
         // contains none of them (stale file, or a channel whose programmes weren't in the earlier tee'd

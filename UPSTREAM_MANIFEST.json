@@ -75,6 +75,20 @@
       "name": "clubTivi",
       "mechanism": "Persistent ext_failover_groups / ext_failover_group_channels schema (P5)",
       "license": "Apache-2.0"
+    },
+    {
+      "name": "nuvio-ke",
+      "repo": "https://github.com/Arshad-Kamal/Nuvio-KE-channels / _audyt-forkow/nuvio-ke",
+      "commit_or_ref": "29c70d5653b8fbe3a2b8464686bf3f99c57d149d",
+      "mechanism": "KE free channels presets (broadcasters.m3u asset, iptv-org playlists, ChannelIdentity tvg-id/country normalization)",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "iptv-org",
+      "repo": "https://github.com/iptv-org/iptv",
+      "commit_or_ref": "main (public M3U / API feeds)",
+      "mechanism": "Public free Live TV M3U playlists (countries/pl.m3u, index.m3u) & channel taxonomy",
+      "license": "CC0-1.0 / MIT"
     }
   ],
   "forbidden_sources_verified_excluded": [

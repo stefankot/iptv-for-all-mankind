@@ -395,20 +395,9 @@ fun NuvioLiveTvScreen(
         loadingFav = false
 
         if (combined.isNotEmpty()) {
-            val updated = combined.toMutableList()
-            var changed = false
-            for (i in updated.indices) {
-                val t = updated[i]
-                val pr = t.programme ?: continue
-                if (t.resolvedImageUrl.isNullOrBlank()) {
-                    val url = coverResolver.resolveCover(t.channel, pr)
-                    if (!url.isNullOrBlank()) {
-                        updated[i] = t.copy(resolvedImageUrl = url)
-                        changed = true
-                    }
-                }
+            coverResolver.resolveAndPrefetchTiles(combined) { updated ->
+                favRailTiles = updated
             }
-            if (changed) favRailTiles = updated.toList()
         }
     }
 
@@ -508,20 +497,9 @@ fun NuvioLiveTvScreen(
         loadingContinue = false
 
         if (built.isNotEmpty()) {
-            val updated = built.toMutableList()
-            var changed = false
-            for (i in updated.indices) {
-                val t = updated[i]
-                val pr = t.programme ?: continue
-                if (t.resolvedImageUrl.isNullOrBlank()) {
-                    val url = coverResolver.resolveCover(t.channel, pr)
-                    if (!url.isNullOrBlank()) {
-                        updated[i] = t.copy(resolvedImageUrl = url)
-                        changed = true
-                    }
-                }
+            coverResolver.resolveAndPrefetchTiles(built) { updated ->
+                continueRailTiles = updated
             }
-            if (changed) continueRailTiles = updated.toList()
         }
     }
 
@@ -629,21 +607,7 @@ fun NuvioLiveTvScreen(
             categoryRailTiles = builtTiles
             if (builtTiles.isNotEmpty()) {
                 stateStore.saveRailCache(0L, "cat_$activeFilterId", builtTiles)
-                val updated = builtTiles.toMutableList()
-                var anyChanged = false
-                for (idx in updated.indices) {
-                    val tile = updated[idx]
-                    val pr = tile.programme ?: continue
-                    if (tile.resolvedImageUrl.isNullOrBlank()) {
-                        val resolved = coverResolver.resolveCover(tile.channel, pr)
-                        if (!resolved.isNullOrBlank()) {
-                            updated[idx] = tile.copy(resolvedImageUrl = resolved)
-                            anyChanged = true
-                        }
-                    }
-                }
-                if (anyChanged) {
-                    val snapshotUpdated = updated.toList()
+                coverResolver.resolveAndPrefetchTiles(builtTiles) { snapshotUpdated ->
                     categoryRailTiles = snapshotUpdated
                     stateStore.saveRailCache(0L, "cat_$activeFilterId", snapshotUpdated)
                 }

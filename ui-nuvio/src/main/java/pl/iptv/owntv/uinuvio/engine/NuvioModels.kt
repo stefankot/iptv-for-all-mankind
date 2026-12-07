@@ -33,12 +33,22 @@ data class NuvioProgramme(
     val title: String,
     val description: String? = null,
     val category: String? = null,
+    val categories: List<String> = emptyList(),
     val episodeLabel: String? = null,
     val imageUrl: String? = null,
     val hasSubtitles: Boolean = false,
     val hasAudioDescription: Boolean = false,
     val hasSignLanguage: Boolean = false,
     val isSports: Boolean = false,
+    val year: Int? = null,
+    val ageRating: String? = null,
+    val starRating: String? = null,
+    val lengthMin: Int? = null,
+    val country: String? = null,
+    val directors: List<String> = emptyList(),
+    val actors: List<String> = emptyList(),
+    val subTitle: String? = null,
+    val channelIconUrl: String? = null,
 ) {
     fun isLiveAt(nowMs: Long): Boolean = nowMs in startMs until stopMs
     fun isPastAt(nowMs: Long): Boolean = stopMs <= nowMs

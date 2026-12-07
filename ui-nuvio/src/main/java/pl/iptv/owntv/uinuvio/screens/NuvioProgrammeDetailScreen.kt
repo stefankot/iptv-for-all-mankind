@@ -122,10 +122,11 @@ fun NuvioProgrammeDetailScreen(
         val isSeriesHint = loadedAirings.size > 1 || programme.episodeLabel != null
         val resolvedMeta = metaResolver.resolveProgramme(showTitle, isSeriesHint = isSeriesHint)
         meta = resolvedMeta
-        if (coverUrl.isNullOrBlank()) {
-            coverUrl = resolvedMeta?.backdropUrl
-                ?: resolvedMeta?.posterUrl
-                ?: coverResolver.resolveCover(channel, programme)
+        val hqCandidate = resolvedMeta?.backdropUrl
+            ?: resolvedMeta?.posterUrl
+            ?: coverResolver.resolveCover(channel, programme)
+        if (!hqCandidate.isNullOrBlank()) {
+            coverUrl = hqCandidate
         }
     }
 

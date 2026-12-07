@@ -453,6 +453,7 @@ fun NuvioIptvHost(
                 )
                 NuvioDest.SETTINGS -> NuvioSettingsScreen(
                     stateStore = stateStore,
+                    bridge = bridge,
                     memoryRegulator = memoryRegulator,
                     router = router,
                     liveMerger = liveMerger,
