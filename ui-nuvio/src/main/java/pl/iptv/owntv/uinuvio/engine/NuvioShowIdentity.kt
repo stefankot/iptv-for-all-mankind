@@ -170,6 +170,41 @@ object NuvioShowIdentity {
         return live.sortedBy { it.channel.displayName } + archiveOrdered + soonOrdered
     }
 
+    /**
+     * Scala trafienia wyszukiwarki po kanonicznej tożsamości tytułu (`normalizeTitle`):
+     * każdy program występuje raz z najwyższym dostępnym statusem: LIVE > ARCHIVE > SOON
+     * (usuwa duplikaty i naprawia przypadek dostępnego w archiwum tytułu pokazanego tylko jako „Wkrótce”).
+     */
+    fun mergeSearchResults(
+        raw: List<Pair<NuvioChannel, NuvioProgramme>>,
+        nowMs: Long,
+        isPlayableArchive: (NuvioChannel, NuvioProgramme) -> Boolean,
+    ): List<NuvioDetailedAiring> {
+        if (raw.isEmpty()) return emptyList()
+        val byShow = LinkedHashMap<String, MutableList<Pair<NuvioChannel, NuvioProgramme>>>()
+        for (pair in raw) {
+            val key = normalizeTitle(pair.second.title).ifEmpty { pair.second.title.lowercase(Locale.ROOT) }
+            byShow.getOrPut(key) { ArrayList(4) }.add(pair)
+        }
+        val merged = ArrayList<NuvioDetailedAiring>(byShow.size)
+        for (group in byShow.values) {
+            val best = dedupeAndOrderAirings(group, nowMs, isPlayableArchive).firstOrNull() ?: continue
+            merged.add(best)
+        }
+        return merged.sortedWith(
+            compareBy<NuvioDetailedAiring>(
+                {
+                    when (it.kind) {
+                        NuvioAiringKind.LIVE -> 0
+                        NuvioAiringKind.ARCHIVE -> 1
+                        NuvioAiringKind.SOON -> 2
+                    }
+                },
+                { if (it.kind == NuvioAiringKind.ARCHIVE) -it.programme.startMs else it.programme.startMs },
+            ),
+        )
+    }
+
     private fun fold(text: String): String {
         val lower = text.lowercase(Locale.ROOT)
             .replace('ł', 'l')

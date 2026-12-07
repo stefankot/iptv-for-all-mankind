@@ -512,6 +512,8 @@ fun NuvioIptvHost(
                 NuvioDest.SEARCH -> NuvioSearchScreen(
                     repo = repo,
                     stateStore = stateStore,
+                    coverResolver = coverResolver,
+                    catchupDepth = catchupDepth,
                     initialQuery = searchSeedQuery,
                     onBack = { dest = NuvioDest.GUIDE },
                     onPlayLive = { launchLive(it) },

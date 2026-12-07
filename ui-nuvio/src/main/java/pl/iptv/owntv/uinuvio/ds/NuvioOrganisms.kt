@@ -235,6 +235,92 @@ fun NuvioHeroPreview(
     }
 }
 
+/**
+ * Organizm `NHero` w wariancie Odkrywaj / Historia (KE `DiscoverHeroLayer` na komponentach Niuni):
+ * stała wysokość `148.dp` eliminuje skakanie layoutu podczas przeglądania siatki plakatów.
+ */
+@Composable
+fun NuvioDiscoverHero(
+    title: String,
+    subtitle: String?,
+    statusTag: String?,
+    statusKind: NuvioTagKind,
+    metaTrailing: String?,
+    description: String?,
+    backdropUrl: String?,
+    logoUrl: String? = null,
+    rating10: Double? = null,
+    extraTags: List<String> = emptyList(),
+    modifier: Modifier = Modifier,
+) {
+    val p = NuvioColor
+    val shape = RoundedCornerShape(NuvioRadius.Radius16)
+    val heroH = 148.dp
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(heroH),
+    ) {
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .size(width = 340.dp, height = heroH)
+                .clip(shape),
+        ) {
+            if (!backdropUrl.isNullOrBlank()) {
+                NuvioMedia(
+                    src = backdropUrl,
+                    alt = title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    decodeWidth = 340.dp,
+                    decodeHeight = heroH,
+                )
+            }
+            Box(Modifier.matchParentSize().background(NuvioGradient.previewFadeLeft(p.bg)))
+            Box(Modifier.matchParentSize().background(NuvioGradient.previewFadeBottom(p.bg)))
+        }
+        Column(
+            Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(0.64f)
+                .padding(end = NuvioSpacing.Space16),
+            verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4),
+        ) {
+            NuvioContentBlock(
+                title = title,
+                subtitle = subtitle,
+                metaTag = statusTag,
+                metaTagKind = statusKind,
+                metaTrailing = metaTrailing,
+                description = description,
+                logoUrl = logoUrl,
+            )
+            if ((rating10 != null && rating10 > 0.0) || extraTags.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (rating10 != null && rating10 > 0.0) {
+                        NuvioRatingAverage(
+                            scores = listOf(
+                                NuvioScore(
+                                    source = "Ocena",
+                                    value10 = rating10,
+                                    label = String.format(Locale.US, "%.1f", rating10),
+                                ),
+                            ),
+                        )
+                    }
+                    extraTags.take(3).forEach { tag ->
+                        NuvioTag(text = tag, kind = NuvioTagKind.Chip)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun NuvioContentBlock(
     title: String,

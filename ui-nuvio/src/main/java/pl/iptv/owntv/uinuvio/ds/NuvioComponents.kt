@@ -813,7 +813,7 @@ fun NuvioResultCard(
     meta: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = NuvioSize.ResultW,
+    width: Dp? = NuvioSize.ResultW,
     height: Dp = NuvioSize.ResultH,
     status: NuvioCardStatus? = null,
     badge: String? = null,
@@ -835,7 +835,8 @@ fun NuvioResultCard(
     val thumbH = height - NuvioSpacing.Space12
     Row(
         modifier
-            .size(width, height)
+            .then(if (width != null) Modifier.width(width) else Modifier)
+            .height(height)
             .nuvioOk(focusRequester, onFocus = { focused = it; onFocus(it) }, onLongClick = onLongClick, onClick = onClick)
             .nuvioFocusLook(NuvioFocusStyle.Card, focused, shape)
             .clip(shape)

@@ -87,7 +87,7 @@
       "name": "nuvio-ke",
       "repo": "https://github.com/Arshad-Kamal/Nuvio-KE-channels / _audyt-forkow/nuvio-ke",
       "commit_or_ref": "29c70d5653b8fbe3a2b8464686bf3f99c57d149d",
-      "mechanism": "KE free channels presets (broadcasters.m3u asset, iptv-org playlists, ChannelIdentity tvg-id/country normalization)",
+      "mechanism": "KE free channels presets (broadcasters.m3u asset, iptv-org playlists, ChannelIdentity tvg-id/country normalization) + Discover architecture (DiscoverScreen, DiscoverBand, SearchDiscoverSection, DiscoverUiState) rendered on Niunia components",
       "license": "GPL-3.0"
     },
     {

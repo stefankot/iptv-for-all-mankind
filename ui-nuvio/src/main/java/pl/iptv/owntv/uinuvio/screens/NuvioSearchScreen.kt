@@ -2,7 +2,6 @@ package pl.iptv.owntv.uinuvio.screens
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +19,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,11 +33,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pl.iptv.owntv.ext.automation.ExtUiBenchBus
 import pl.iptv.owntv.uinuvio.R
+import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupDepth
+import pl.iptv.owntv.uinuvio.catchup.NuvioCoverResolver
 import pl.iptv.owntv.uinuvio.ds.NuvioButton
 import pl.iptv.owntv.uinuvio.ds.NuvioButtonKind
+import pl.iptv.owntv.uinuvio.ds.NuvioCardStatus
 import pl.iptv.owntv.uinuvio.ds.NuvioClock
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
 import pl.iptv.owntv.uinuvio.ds.NuvioListRow
+import pl.iptv.owntv.uinuvio.ds.NuvioResultCard
 import pl.iptv.owntv.uinuvio.ds.NuvioRowKind
 import pl.iptv.owntv.uinuvio.ds.NuvioRowStatus
 import pl.iptv.owntv.uinuvio.ds.NuvioScreen
@@ -49,10 +53,16 @@ import pl.iptv.owntv.uinuvio.ds.NuvioSurfaceKind
 import pl.iptv.owntv.uinuvio.ds.NuvioText
 import pl.iptv.owntv.uinuvio.ds.NuvioTextVariant
 import pl.iptv.owntv.uinuvio.ds.NuvioTone
+import pl.iptv.owntv.uinuvio.engine.NuvioAiringKind
 import pl.iptv.owntv.uinuvio.engine.NuvioChannel
+import pl.iptv.owntv.uinuvio.engine.NuvioDetailedAiring
 import pl.iptv.owntv.uinuvio.engine.NuvioEngineRepository
+import pl.iptv.owntv.uinuvio.engine.NuvioEpgCategories
 import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
+import pl.iptv.owntv.uinuvio.engine.NuvioShowIdentity
 import pl.iptv.owntv.uinuvio.engine.NuvioStateStore
+import pl.iptv.owntv.uinuvio.engine.NuvioTile
+import pl.iptv.owntv.uinuvio.engine.NuvioTileMark
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +84,8 @@ private val DIGITS_ROWS = listOf(
 fun NuvioSearchScreen(
     repo: NuvioEngineRepository,
     stateStore: NuvioStateStore,
+    coverResolver: NuvioCoverResolver,
+    catchupDepth: NuvioCatchupDepth,
     initialQuery: String = "",
     onBack: () -> Unit,
     onPlayLive: (NuvioChannel) -> Unit,
@@ -87,15 +99,43 @@ fun NuvioSearchScreen(
         mutableStateOf(initialQuery.ifBlank { stateStore.lastSearchQuery.value })
     }
     var selectedCatIdx by remember { mutableStateOf<Int?>(null) }
-    var categoryHits by remember { mutableStateOf<List<Pair<NuvioChannel, NuvioProgramme>>>(emptyList()) }
+    var categoryHits by remember { mutableStateOf<List<NuvioDetailedAiring>>(emptyList()) }
     var digitsMode by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var channelHits by remember { mutableStateOf<List<NuvioChannel>>(emptyList()) }
-    var progHits by remember { mutableStateOf<List<Pair<NuvioChannel, NuvioProgramme>>>(emptyList()) }
+    var progHits by remember { mutableStateOf<List<NuvioDetailedAiring>>(emptyList()) }
+    val resolvedCovers = remember { mutableStateMapOf<String, String>() }
     val history by stateStore.searchHistory.collectAsStateWithLifecycle()
     val followedShows by stateStore.followedShows.collectAsStateWithLifecycle()
     val firstKeyFocus = remember { FocusRequester() }
     val timeFmt = remember { SimpleDateFormat("EEE HH:mm", Locale("pl")) }
+
+    fun isPlayableArchive(ch: NuvioChannel, pr: NuvioProgramme, nowMs: Long): Boolean {
+        val days = catchupDepth.realDaysFor(ch).coerceAtLeast(1)
+        return ch.catchup && pr.startMs < nowMs && pr.startMs >= nowMs - days * 86_400_000L
+    }
+
+    suspend fun prefetchCoversFor(airings: List<NuvioDetailedAiring>) {
+        if (airings.isEmpty()) return
+        val tiles = airings.take(18).map { a ->
+            NuvioTile(
+                channel = a.channel,
+                programme = a.programme,
+                mark = when (a.kind) {
+                    NuvioAiringKind.LIVE -> NuvioTileMark.LIVE
+                    NuvioAiringKind.ARCHIVE -> NuvioTileMark.ARCHIVE
+                    NuvioAiringKind.SOON -> NuvioTileMark.SOON
+                },
+                resolvedImageUrl = coverResolver.cachedCoverOrNull(a.programme) ?: a.programme.imageUrl,
+            )
+        }
+        coverResolver.resolveAndPrefetchTiles(tiles) { updated ->
+            updated.forEach { t ->
+                val url = t.resolvedImageUrl ?: return@forEach
+                resolvedCovers[t.key] = url
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         stateStore.ensureLoaded()
@@ -110,10 +150,10 @@ fun NuvioSearchScreen(
         val idx = selectedCatIdx ?: return@LaunchedEffect
         val sources = repo.activeSources().map { it.id }
         val nowMs = System.currentTimeMillis()
-        categoryHits = if (idx == 6) {
-            followedShows.take(10).flatMap { show ->
-                repo.searchProgrammesFts(show.title, nowMs - 3L * 86_400_000L, nowMs + 2L * 86_400_000L, 4)
-            }.distinctBy { (ch, pr) -> ch.id to pr.startMs }.take(24)
+        val raw = if (idx == 6) {
+            followedShows.take(12).flatMap { show ->
+                repo.searchProgrammesFts(show.title, nowMs - 7L * 86_400_000L, nowMs + 2L * 86_400_000L, 6)
+            }
         } else {
             val kw = when (idx) {
                 0 -> "film"
@@ -123,8 +163,12 @@ fun NuvioSearchScreen(
                 4 -> "wiadomosci"
                 else -> "dzieci"
             }
-            repo.loadEpgGenreSample(sources, kw, nowMs, limit = 24)
+            repo.loadEpgGenreSample(sources, kw, nowMs, limit = 36)
         }
+        val merged = NuvioShowIdentity.mergeSearchResults(raw, nowMs) { ch, pr -> isPlayableArchive(ch, pr, nowMs) }
+            .take(24)
+        categoryHits = merged
+        prefetchCoversFor(merged)
     }
 
     LaunchedEffect(query) {
@@ -141,17 +185,20 @@ fun NuvioSearchScreen(
         val t0 = SystemClock.elapsedRealtime()
         val nowMs = System.currentTimeMillis()
         val sources = repo.activeSources().map { it.id }
-        var chs: List<pl.iptv.owntv.uinuvio.engine.NuvioChannel> = emptyList()
-        var prs: List<Pair<pl.iptv.owntv.uinuvio.engine.NuvioChannel, pl.iptv.owntv.uinuvio.engine.NuvioProgramme>> = emptyList()
+        var chs: List<NuvioChannel> = emptyList()
+        var mergedProgs: List<NuvioDetailedAiring> = emptyList()
         coroutineScope {
             launch {
-                prs = repo.searchProgrammesFts(
+                val rawPrs = repo.searchProgrammesFts(
                     query = q,
                     fromMs = nowMs - 14L * 86_400_000L,
                     toMs = nowMs + 3L * 86_400_000L,
-                    limit = 40,
+                    limit = 64,
                 )
-                progHits = prs
+                mergedProgs = NuvioShowIdentity.mergeSearchResults(rawPrs, nowMs) { ch, pr ->
+                    isPlayableArchive(ch, pr, nowMs)
+                }
+                progHits = mergedProgs
                 searching = false
             }
             launch {
@@ -164,8 +211,9 @@ fun NuvioSearchScreen(
         ExtUiBenchBus.recordMetric(
             "search_fts_ms",
             SystemClock.elapsedRealtime() - t0,
-            "ch=${chs.size} prog=${prs.size}",
+            "ch=${chs.size} prog=${mergedProgs.size}",
         )
+        prefetchCoversFor(mergedProgs)
     }
 
     NuvioScreen {
@@ -266,9 +314,10 @@ fun NuvioSearchScreen(
                 } else {
                     LazyColumn(
                         Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                        verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
                         contentPadding = PaddingValues(bottom = NuvioSpacing.Space24),
                     ) {
+                        // Kanały: zachowany dotychczasowy wygląd chipów
                         if (channelHits.isNotEmpty()) {
                             item {
                                 NuvioText(
@@ -289,6 +338,8 @@ fun NuvioSearchScreen(
                                 }
                             }
                         }
+
+                        // Wyniki programów 1:1 ze skórką Niunia (`SearchResults.dc.html`): 2-kolumnowa siatka ResultCard
                         if (progHits.isNotEmpty()) {
                             item {
                                 NuvioText(
@@ -297,27 +348,19 @@ fun NuvioSearchScreen(
                                     modifier = Modifier.padding(top = NuvioSpacing.Space8),
                                 )
                             }
-                            val nowMs = System.currentTimeMillis()
-                            itemsIndexed(progHits, key = { idx, it -> "${it.first.id}_${it.second.startMs}_$idx" }) { _, (ch, pr) ->
-                                val live = pr.isLiveAt(nowMs)
-                                val arch = pr.isPastAt(nowMs) && ch.catchup
-                                val statusStr = when {
-                                    live -> stringResource(R.string.nuvio_status_live)
-                                    arch -> stringResource(R.string.nuvio_status_archive)
-                                    else -> stringResource(R.string.nuvio_status_soon)
-                                }
-                                NuvioListRow(
-                                    label = pr.title,
-                                    supporting = "${ch.displayName} · ${timeFmt.format(Date(pr.startMs))}",
-                                    value = statusStr,
-                                    onClick = {
-                                        when {
-                                            live -> onPlayLive(ch)
-                                            arch -> onPlayArchive(ch, pr)
-                                            else -> onOpenProgramme(ch, pr)
-                                        }
-                                    },
-                                    onLongClick = { onOpenProgramme(ch, pr) },
+                            val rows = progHits.chunked(2)
+                            itemsIndexed(rows, key = { rIdx, pair ->
+                                val f = pair.first()
+                                "row_${rIdx}_${f.channel.id}_${f.programme.startMs}"
+                            }) { _, pair ->
+                                SearchResultGridRow(
+                                    pair = pair,
+                                    resolvedCovers = resolvedCovers,
+                                    coverResolver = coverResolver,
+                                    timeFmt = timeFmt,
+                                    onPlayLive = onPlayLive,
+                                    onPlayArchive = onPlayArchive,
+                                    onOpenProgramme = onOpenProgramme,
                                 )
                             }
                         } else if (query.trim().length >= 2 && channelHits.isEmpty()) {
@@ -355,27 +398,19 @@ fun NuvioSearchScreen(
                                 }
                             }
                             if (selectedCatIdx != null && categoryHits.isNotEmpty()) {
-                                val nowMs = System.currentTimeMillis()
-                                itemsIndexed(categoryHits, key = { idx, it -> "cat_${it.first.id}_${it.second.startMs}_$idx" }) { _, (ch, pr) ->
-                                    val live = pr.isLiveAt(nowMs)
-                                    val arch = pr.isPastAt(nowMs) && ch.catchup
-                                    val statusStr = when {
-                                        live -> stringResource(R.string.nuvio_status_live)
-                                        arch -> stringResource(R.string.nuvio_status_archive)
-                                        else -> stringResource(R.string.nuvio_status_soon)
-                                    }
-                                    NuvioListRow(
-                                        label = pr.title,
-                                        supporting = "${ch.displayName} · ${timeFmt.format(Date(pr.startMs))}",
-                                        value = statusStr,
-                                        onClick = {
-                                            when {
-                                                live -> onPlayLive(ch)
-                                                arch -> onPlayArchive(ch, pr)
-                                                else -> onOpenProgramme(ch, pr)
-                                            }
-                                        },
-                                        onLongClick = { onOpenProgramme(ch, pr) },
+                                val rows = categoryHits.chunked(2)
+                                itemsIndexed(rows, key = { rIdx, pair ->
+                                    val f = pair.first()
+                                    "cat_${rIdx}_${f.channel.id}_${f.programme.startMs}"
+                                }) { _, pair ->
+                                    SearchResultGridRow(
+                                        pair = pair,
+                                        resolvedCovers = resolvedCovers,
+                                        coverResolver = coverResolver,
+                                        timeFmt = timeFmt,
+                                        onPlayLive = onPlayLive,
+                                        onPlayArchive = onPlayArchive,
+                                        onOpenProgramme = onOpenProgramme,
                                     )
                                 }
                             } else if (selectedCatIdx != null) {
@@ -387,6 +422,76 @@ fun NuvioSearchScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultGridRow(
+    pair: List<NuvioDetailedAiring>,
+    resolvedCovers: Map<String, String>,
+    coverResolver: NuvioCoverResolver,
+    timeFmt: SimpleDateFormat,
+    onPlayLive: (NuvioChannel) -> Unit,
+    onPlayArchive: (NuvioChannel, NuvioProgramme) -> Unit,
+    onOpenProgramme: (NuvioChannel, NuvioProgramme) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+    ) {
+        for (airing in pair) {
+            val ch = airing.channel
+            val pr = airing.programme
+            val tileKey = "${ch.id}|${pr.startMs}"
+            val img = resolvedCovers[tileKey] ?: coverResolver.cachedCoverOrNull(pr) ?: pr.imageUrl
+            val status = when (airing.kind) {
+                NuvioAiringKind.LIVE -> NuvioCardStatus.Live
+                NuvioAiringKind.ARCHIVE -> NuvioCardStatus.Archive
+                NuvioAiringKind.SOON -> null
+            }
+            val badge = when (airing.kind) {
+                NuvioAiringKind.LIVE -> stringResource(R.string.nuvio_status_live)
+                NuvioAiringKind.ARCHIVE -> stringResource(R.string.nuvio_status_archive)
+                NuvioAiringKind.SOON -> stringResource(R.string.nuvio_status_soon)
+            }
+            val rating = pr.starRating
+                ?.replace(',', '.')
+                ?.substringBefore('/')
+                ?.trim()
+                ?.toDoubleOrNull()
+                ?.let { raw -> if (raw > 10.0) raw / 10.0 else raw }
+                ?.takeIf { it > 0.0 }
+            val isMovie = NuvioEpgCategories.isMovie(pr.title, pr.category, pr.description)
+            val meta = listOfNotNull(
+                ch.displayName,
+                timeFmt.format(Date(pr.startMs)),
+                if (!isMovie) pr.episodeLabel else null,
+            ).joinToString(" · ")
+            NuvioResultCard(
+                image = img,
+                title = NuvioShowIdentity.showDisplayTitle(pr.title),
+                meta = meta,
+                width = null,
+                modifier = Modifier.weight(1f),
+                status = status,
+                badge = badge,
+                badgeStrong = airing.kind == NuvioAiringKind.ARCHIVE,
+                rating10 = rating,
+                logoUrl = ch.logoUrl,
+                channelFallbackLabel = ch.displayName,
+                onClick = {
+                    when (airing.kind) {
+                        NuvioAiringKind.LIVE -> onPlayLive(ch)
+                        NuvioAiringKind.ARCHIVE -> onPlayArchive(ch, pr)
+                        NuvioAiringKind.SOON -> onOpenProgramme(ch, pr)
+                    }
+                },
+                onLongClick = { onOpenProgramme(ch, pr) },
+            )
+        }
+        if (pair.size == 1) {
+            Spacer(Modifier.weight(1f))
         }
     }
 }

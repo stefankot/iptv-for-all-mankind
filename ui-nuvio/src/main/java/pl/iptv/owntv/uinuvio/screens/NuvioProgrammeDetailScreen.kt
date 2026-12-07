@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -118,9 +119,13 @@ fun NuvioProgrammeDetailScreen(
     var selectedSeason by remember(channel.id, programme.startMs) { mutableStateOf<Int?>(null) }
 
     val primaryFocus = remember { FocusRequester() }
+    val detailListState = rememberLazyListState()
     LaunchedEffect(channel.id, programme.startMs) {
+        detailListState.scrollToItem(0)
         delay(60L)
         runCatching { primaryFocus.requestFocus() }
+        delay(40L)
+        detailListState.scrollToItem(0)
     }
 
     LaunchedEffect(channel.id, programme.startMs) {
@@ -238,6 +243,7 @@ fun NuvioProgrammeDetailScreen(
         }
 
         LazyColumn(
+            state = detailListState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space20),
             contentPadding = PaddingValues(
@@ -247,13 +253,14 @@ fun NuvioProgrammeDetailScreen(
                 bottom = NuvioSpacing.Space40,
             ),
         ) {
-            // 1. Gorny pasek z powrotem i zegarem
-            item {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            // 1-3. Gorny pasek + Naglowek + Pasek akcji w jednym bloku (brak ucinania przy fokusie)
+            item(key = "hero_block") {
+                Column(verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                     NuvioButton(
                         label = stringResource(R.string.nuvio_nav_guide),
                         icon = "chevron-left",
@@ -270,17 +277,15 @@ fun NuvioProgrammeDetailScreen(
                     }
                     NuvioText(channel.displayName, variant = NuvioTextVariant.LabelSmall, tone = NuvioTone.Secondary, lines = 1)
                     Spacer(Modifier.weight(1f))
-                    NuvioClock()
-                }
-            }
+                        NuvioClock()
+                    }
 
-            // 2. Naglowek: Plakat + Tytul + Tagi + Opis
-            item {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space24),
-                    verticalAlignment = Alignment.Top,
-                ) {
+                    // 2. Naglowek: Plakat + Tytul + Tagi + Opis
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space24),
+                        verticalAlignment = Alignment.Top,
+                    ) {
                     val posterSrc = meta?.posterUrl ?: coverUrl
                     if (!posterSrc.isNullOrBlank()) {
                         NuvioMedia(
@@ -386,13 +391,12 @@ fun NuvioProgrammeDetailScreen(
                         }
                     }
                 }
-            }
+                }
 
-            // 3. Pasek akcji
-            item {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
-                ) {
+                    // 3. Pasek akcji
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+                    ) {
                     if (isLiveNow) {
                         item {
                             NuvioButton(
@@ -464,6 +468,7 @@ fun NuvioProgrammeDetailScreen(
                             selected = watchedNow,
                             onClick = { stateStore.markEpisodeWatched(showTitle, epKey, !watchedNow) },
                         )
+                    }
                     }
                 }
             }

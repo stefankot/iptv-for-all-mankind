@@ -41,4 +41,24 @@ class NuvioShowIdentityTest {
         assertNotNull(ordered[2].tagLabel)
         assertTrue(ordered[0].episode == 10)
     }
+
+    @Test
+    fun mergesSearchDuplicatesAndPrefersArchiveOverSoon() {
+        val now = 1_800_000_000_000L
+        val chBbc = NuvioChannel(10L, 1L, null, "PL: BBC Earth HD", "BBC Earth", null, "http://bbc", "bbcearth", 1, true, 7, null, null)
+        val future1 = NuvioProgramme(1L, 1L, "bbcearth", now + 3_600_000L, now + 7_200_000L, "Zielona planeta")
+        val future2 = NuvioProgramme(2L, 1L, "bbcearth", now + 2 * 3_600_000L, now + 3 * 3_600_000L, "Zielona planeta")
+        val future3 = NuvioProgramme(3L, 1L, "bbcearth", now + 24 * 3_600_000L, now + 25 * 3_600_000L, "Zielona planeta (powt.)")
+        val pastArch1 = NuvioProgramme(4L, 1L, "bbcearth", now - 20 * 3_600_000L, now - 19 * 3_600_000L, "Zielona planeta S01E01")
+        val pastArch2 = NuvioProgramme(5L, 1L, "bbcearth", now - 4 * 3_600_000L, now - 3 * 3_600_000L, "Zielona planeta S01E02")
+
+        val merged = NuvioShowIdentity.mergeSearchResults(
+            raw = listOf(chBbc to future1, chBbc to future2, chBbc to future3, chBbc to pastArch1, chBbc to pastArch2),
+            nowMs = now,
+            isPlayableArchive = { ch, pr -> ch.catchup && pr.startMs < now },
+        )
+        assertEquals(1, merged.size)
+        assertEquals(NuvioAiringKind.ARCHIVE, merged[0].kind)
+        assertEquals(pastArch2.startMs, merged[0].programme.startMs)
+    }
 }
