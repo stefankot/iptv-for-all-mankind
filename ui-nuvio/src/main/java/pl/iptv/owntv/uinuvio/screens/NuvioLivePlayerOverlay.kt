@@ -224,7 +224,7 @@ fun NuvioLivePlayerOverlay(
     val noOverlayOpen = !optionsOpen && !miniGuideOpen && !remoteGuideOpen && !audioPickerOpen && !subtitlePickerOpen
     val archiveAvailability = remember(channel.id, shownProgramme?.startMs, isArchive, nowMs / 60_000L) {
         val pr = shownProgramme
-        if (isArchive && pr != null) catchupDepth.availabilityFor(channel, pr, nowMs) else null
+        if (isArchive && pr != null) catchupDepth.availabilityFor(channel, pr, nowMs, allowInProgress = true) else null
     }
     val archiveExpiryLabel = archiveAvailability?.let { avail ->
         val minsTotal = (avail.remainingMs / 60_000L).coerceAtLeast(0L)

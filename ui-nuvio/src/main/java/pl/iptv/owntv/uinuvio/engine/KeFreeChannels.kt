@@ -33,13 +33,19 @@ object KeFreeChannels {
     const val URL_EPG_OVH_PLTV = "https://epg.ovh/pltv.gz"
     const val URL_EPG_OVH_PL = "https://epg.ovh/pl.gz"
 
+    const val SYNC_REASON_FREE = "nuvio_free_add"
+    const val SYNC_REASON_EPG_OVH = "nuvio_epg_ovh"
+
     data class FreePreset(
         val id: String,
         @StringRes val labelRes: Int,
         val url: String,
         val defaultName: String,
         val pairedEpgUrl: String,
-    )
+    ) {
+        val pairedEpgName: String
+            get() = if (pairedEpgUrl.isBlank()) "" else "$defaultName EPG"
+    }
 
     data class EpgPreset(
         val id: String,

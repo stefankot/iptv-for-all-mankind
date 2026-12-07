@@ -364,9 +364,9 @@ private class AppNuvioPlaybackBridge(
         )
         val ok = importer.state.value is SourceImporter.ImportState.Success
         if (ok && preset.pairedEpgUrl.isNotBlank()) {
-            val epg = epgSourceStore.ensure(preset.defaultName + " EPG", preset.pairedEpgUrl)
+            val epg = epgSourceStore.ensure(preset.pairedEpgName, preset.pairedEpgUrl)
             settingsRepo.setEpgUseLogos(epg.id, true)
-            epgSyncScheduler.enqueueSync(epg.id, "nuvio_free_add")
+            epgSyncScheduler.enqueueSync(epg.id, KeFreeChannels.SYNC_REASON_FREE)
         }
         ok
     }.getOrDefault(false)
@@ -375,7 +375,7 @@ private class AppNuvioPlaybackBridge(
         val preset = KeFreeChannels.epgPresets.firstOrNull { it.id == feedId } ?: return false
         val epg = epgSourceStore.ensure(preset.defaultName, preset.url)
         settingsRepo.setEpgUseLogos(epg.id, true)
-        epgSyncScheduler.enqueueSync(epg.id, "nuvio_epg_ovh")
+        epgSyncScheduler.enqueueSync(epg.id, KeFreeChannels.SYNC_REASON_EPG_OVH)
         true
     }.getOrDefault(false)
 

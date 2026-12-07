@@ -50,8 +50,13 @@ class NuvioCatchupDepth(
         val remainingMs: Long,
     )
 
-    fun availabilityFor(channel: NuvioChannel, programme: NuvioProgramme, nowMs: Long): ArchiveAvailability? {
-        if (!channel.catchup || programme.stopMs > nowMs) return null
+    fun availabilityFor(
+        channel: NuvioChannel,
+        programme: NuvioProgramme,
+        nowMs: Long,
+        allowInProgress: Boolean = false,
+    ): ArchiveAvailability? {
+        if (!channel.catchup || (!allowInProgress && programme.stopMs > nowMs)) return null
         val days = realDaysFor(channel)
         if (days <= 0) return null
         val expiresAtMs = programme.startMs + days * DAY_MS
