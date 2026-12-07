@@ -399,13 +399,13 @@ private class AppNuvioPlaybackBridge(
     override suspend fun captureLastFrame480x270(): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
         val host = surfaceHostRef?.get() ?: return null
-        val tex = findViewOfType<TextureView>(host)
+        val tex = findViewOfType(host, TextureView::class.java)
         if (tex != null && tex.isAvailable) {
             return withContext(Dispatchers.Main) {
                 runCatching { tex.getBitmap(480, 270) }.getOrNull()
             }
         }
-        val sv = findViewOfType<SurfaceView>(host) ?: return null
+        val sv = findViewOfType(host, SurfaceView::class.java) ?: return null
         if (!sv.holder.surface.isValid || sv.width <= 0 || sv.height <= 0) return null
         return withTimeoutOrNull(250L) {
             withContext(Dispatchers.Main) {
@@ -435,11 +435,11 @@ private class AppNuvioPlaybackBridge(
         }
     }
 
-    private inline fun <reified T : View> findViewOfType(root: View): T? {
-        if (root is T) return root
+    private fun <T : View> findViewOfType(root: View, cls: Class<T>): T? {
+        if (cls.isInstance(root)) return cls.cast(root)
         if (root is ViewGroup) {
             for (i in 0 until root.childCount) {
-                findViewOfType<T>(root.getChildAt(i))?.let { return it }
+                findViewOfType(root.getChildAt(i), cls)?.let { return it }
             }
         }
         return null
