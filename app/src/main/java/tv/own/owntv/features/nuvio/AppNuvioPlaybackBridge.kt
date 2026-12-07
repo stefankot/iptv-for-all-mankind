@@ -30,6 +30,7 @@ import pl.iptv.owntv.uinuvio.engine.NuvioProgramme
 import pl.iptv.owntv.uinuvio.engine.NuvioRamGuard
 import pl.iptv.owntv.uinuvio.engine.NuvioTrackOption
 import tv.own.owntv.core.database.dao.ProfileDao
+import tv.own.owntv.core.database.dao.resolveExistingProfileId
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
 import tv.own.owntv.core.epg.EpgSourceStore
 import tv.own.owntv.core.settings.SettingsRepository
