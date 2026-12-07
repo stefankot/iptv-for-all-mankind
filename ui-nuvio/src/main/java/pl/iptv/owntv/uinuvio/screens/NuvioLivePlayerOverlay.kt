@@ -1018,7 +1018,7 @@ fun NuvioLivePlayerOverlay(
                             }
                         }
                         item {
-                            val showKey = shownProgramme?.title?.let { NuvioShowIdentity.showKey(it) }.orEmpty()
+                            val showKey = shownProgramme?.title?.let { NuvioShowIdentity.normalizeTitle(it) }.orEmpty()
                             val isFav = if (isArchive && shownProgramme != null) {
                                 showKey.isNotEmpty() && followedShows.any { it.showKey == showKey }
                             } else {
