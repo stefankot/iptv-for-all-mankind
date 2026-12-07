@@ -337,8 +337,8 @@ class NuvioEngineRepository(
                     val catName = if (stmt.isNull(1)) null else stmt.getText(1)
                     val detected = NuvioCountryDetector.detect(chName, catName)
                     if (detected != null) {
-                        val canon = NuvioCountryDetector.canonicalCode(detected)
-                        counts[canon] = (counts[canon] ?: 0) + 1
+                        val key = NuvioCountryDetector.canonicalCode(detected)
+                        counts[key] = (counts[key] ?: 0) + 1
                     }
                 }
             }

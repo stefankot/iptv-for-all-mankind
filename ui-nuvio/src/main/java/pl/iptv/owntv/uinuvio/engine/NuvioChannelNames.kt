@@ -163,7 +163,7 @@ object NuvioCountryDetector {
         val cat = categoryName.orEmpty().uppercase(Locale.ROOT)
         when {
             cat.contains("POLAND") || cat.contains("POLSK") -> return "PL"
-            cat.contains("UNITED KINGDOM") || cat.contains("UK ") || cat.contains("|UK|") || cat.contains("BRIT") -> return "GB"
+            cat.contains("UNITED KINGDOM") || cat.contains("UK ") || cat.contains("|UK|") || cat.contains("BRIT") -> return "UK"
             cat.contains("USA") || cat.contains("|US|") -> return "US"
             cat.contains("GERMAN") || cat.contains("DEUTSCH") || cat.contains("|DE|") -> return "DE"
             cat.contains("FRANC") || cat.contains("|FR|") -> return "FR"
@@ -171,7 +171,7 @@ object NuvioCountryDetector {
         val combined = "$cat ${channelName.uppercase(Locale.ROOT)}"
         HEAD_TAG.findAll(combined).forEach { m ->
             val code = m.groupValues[1]
-            if (code in ISO_SET) return canonicalCode(code)
+            if (code in ISO_SET) return if (code == "GB") "UK" else code
         }
         return null
     }
