@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -18,9 +19,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import pl.iptv.owntv.ext.automation.ExtUiBenchBus
@@ -103,10 +108,31 @@ fun NuvioIptvHost(
     var activeArchiveProg by remember { mutableStateOf<NuvioProgramme?>(null) }
     var detailTarget by remember { mutableStateOf<Pair<NuvioChannel, NuvioProgramme>?>(null) }
     var detailReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
+    var detailReturnArchivePosMs by remember { mutableLongStateOf(0L) }
     var playerReturnDest by remember { mutableStateOf(NuvioDest.GUIDE) }
     var activeReminder by remember { mutableStateOf<NuvioReminder?>(null) }
     var liveLaunchJob by remember { mutableStateOf<Job?>(null) }
+    var archiveLaunchJob by remember { mutableStateOf<Job?>(null) }
     var drawnReported by remember { mutableStateOf(false) }
+
+    fun rememberPlayerReturnDest(fromDest: NuvioDest) {
+        when (fromDest) {
+            NuvioDest.PLAYER -> Unit
+            NuvioDest.PROGRAMME -> {
+                if (detailReturnDest != NuvioDest.PLAYER && detailReturnDest != NuvioDest.PROGRAMME) {
+                    playerReturnDest = detailReturnDest
+                }
+            }
+            else -> playerReturnDest = fromDest
+        }
+    }
+
+    fun cancelLaunchJobs() {
+        liveLaunchJob?.cancel()
+        liveLaunchJob = null
+        archiveLaunchJob?.cancel()
+        archiveLaunchJob = null
+    }
 
     fun markDrawnOnce() {
         if (!drawnReported) {
@@ -117,18 +143,17 @@ fun NuvioIptvHost(
     }
 
     fun launchLive(channel: NuvioChannel, zapList: List<NuvioChannel> = emptyList()) {
-        if (dest != NuvioDest.PLAYER) {
-            playerReturnDest = if (dest == NuvioDest.PROGRAMME) detailReturnDest else dest
-        }
+        rememberPlayerReturnDest(dest)
         bridge.stopPreview()
         archiveOffer.clear()
-        liveLaunchJob?.cancel()
+        cancelLaunchJobs()
         activeChannel = channel
         if (zapList.isNotEmpty()) activeChannelList = zapList
         activeArchiveProg = null
         dest = NuvioDest.PLAYER
         liveLaunchJob = scope.launch {
             val win = runCatching { liveRace.pickFastestLive(channel) }.getOrNull()
+            if (!isActive || dest != NuvioDest.PLAYER) return@launch
             val target = win?.channel ?: channel
             activeChannel = target
             stateStore.recordRecent(
@@ -146,13 +171,16 @@ fun NuvioIptvHost(
     }
 
     fun launchArchive(channel: NuvioChannel, programme: NuvioProgramme, resumeOffsetMs: Long = 0L) {
-        if (dest != NuvioDest.PLAYER) {
-            playerReturnDest = if (dest == NuvioDest.PROGRAMME) detailReturnDest else dest
-        }
+        rememberPlayerReturnDest(dest)
         bridge.stopPreview()
         archiveOffer.clear()
-        scope.launch {
+        cancelLaunchJobs()
+        activeChannel = channel
+        activeArchiveProg = programme
+        dest = NuvioDest.PLAYER
+        archiveLaunchJob = scope.launch {
             val win = runCatching { airingRace.pickBestAiring(channel, programme) }.getOrNull()
+            if (!isActive || dest != NuvioDest.PLAYER) return@launch
             val targetCh = win?.channel ?: channel
             val targetProg = win?.programme ?: programme
             val url = win?.url ?: NuvioCatchupUrls.resolveUrl(router, targetCh, targetProg)
@@ -175,16 +203,60 @@ fun NuvioIptvHost(
                 startOffsetMs = resumeOffsetMs,
             )
             ExtUiBenchBus.recordMetric("play_catchup_launched_ms", 0L, "ch=${targetCh.displayName} prog=${targetProg.title}")
-            dest = NuvioDest.PLAYER
         }
     }
 
     fun openProgramme(channel: NuvioChannel, programme: NuvioProgramme, from: NuvioDest) {
+        cancelLaunchJobs()
         bridge.stopPreview()
-        if (from == NuvioDest.PLAYER) bridge.exitPlayer()
+        if (from == NuvioDest.PLAYER) {
+            detailReturnArchivePosMs = if (activeArchiveProg != null) bridge.snapshot.value.positionMs.coerceAtLeast(0L) else 0L
+            bridge.exitPlayer()
+        } else {
+            detailReturnArchivePosMs = 0L
+        }
         detailTarget = channel to programme
         detailReturnDest = from
         dest = NuvioDest.PROGRAMME
+    }
+
+    // Gwarancja wznowienia strumienia po powrocie z tla w pelnym ekranie (bez czarnego ekranu).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var stoppedInPlayer by remember { mutableStateOf(false) }
+    var stoppedArchivePosMs by remember { mutableLongStateOf(0L) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (dest == NuvioDest.PLAYER) {
+                        stoppedInPlayer = true
+                        stoppedArchivePosMs = if (activeArchiveProg != null) bridge.snapshot.value.positionMs.coerceAtLeast(0L) else 0L
+                    } else {
+                        stoppedInPlayer = false
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (stoppedInPlayer && dest == NuvioDest.PLAYER) {
+                        stoppedInPlayer = false
+                        val ch = activeChannel
+                        val arch = activeArchiveProg
+                        val pos = stoppedArchivePosMs
+                        scope.launch {
+                            delay(650L)
+                            val snap = bridge.snapshot.value
+                            if (dest == NuvioDest.PLAYER && ch != null && !snap.isPlaying && !snap.isBuffering &&
+                                snap.errorKind == pl.iptv.owntv.uinuvio.engine.NuvioErrorKind.NONE
+                            ) {
+                                if (arch != null) launchArchive(ch, arch, pos) else launchLive(ch, activeChannelList)
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(prefs.remindersEnabled) {
@@ -229,31 +301,37 @@ fun NuvioIptvHost(
                     uiGotoJob = launch {
                         when (cmd.screen) {
                             "GUIDE" -> {
+                                cancelLaunchJobs()
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
                                 dest = NuvioDest.GUIDE
                             }
                             "DISCOVER" -> {
+                                cancelLaunchJobs()
                                 bridge.stopPreview()
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
                                 dest = NuvioDest.DISCOVER
                             }
                             "SEARCH" -> {
+                                cancelLaunchJobs()
                                 bridge.stopPreview()
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
                                 searchSeedQuery = cmd.query
                                 dest = NuvioDest.SEARCH
                             }
                             "RECENTS" -> {
+                                cancelLaunchJobs()
                                 bridge.stopPreview()
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
                                 dest = NuvioDest.RECENTS
                             }
                             "SETTINGS" -> {
+                                cancelLaunchJobs()
                                 bridge.stopPreview()
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
                                 dest = NuvioDest.SETTINGS
                             }
                             "PROGRAMME" -> {
+                                cancelLaunchJobs()
                                 bridge.stopPreview()
                                 if (dest == NuvioDest.PLAYER) bridge.exitPlayer()
                                 val now = System.currentTimeMillis()
@@ -401,7 +479,19 @@ fun NuvioIptvHost(
                             metaResolver = metaResolver,
                             onPlayLive = { ch -> launchLive(ch) },
                             onPlayArchive = { ch, pr, off -> launchArchive(ch, pr, off) },
-                            onBack = { dest = detailReturnDest },
+                            onBack = {
+                                if (detailReturnDest == NuvioDest.PLAYER) {
+                                    val ch = activeChannel
+                                    val arch = activeArchiveProg
+                                    when {
+                                        arch != null && ch != null -> launchArchive(ch, arch, detailReturnArchivePosMs)
+                                        ch != null -> launchLive(ch, activeChannelList)
+                                        else -> dest = playerReturnDest
+                                    }
+                                } else {
+                                    dest = detailReturnDest
+                                }
+                            },
                         )
                     }
                 }
@@ -423,7 +513,11 @@ fun NuvioIptvHost(
                             onPlaybackError = { errCh -> liveRace.invalidate(errCh) },
                             onPlayLive = { launchLive(it) },
                             onPlayArchive = { tch, tpr, off -> launchArchive(tch, tpr, off) },
-                            onExitPlayer = { dest = playerReturnDest },
+                            onExitPlayer = {
+                                cancelLaunchJobs()
+                                bridge.exitPlayer()
+                                dest = playerReturnDest
+                            },
                         )
                     }
                 }

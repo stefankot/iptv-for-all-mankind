@@ -119,10 +119,12 @@ fun NuvioLivePlayerOverlay(
     val prefs by stateStore.prefs.collectAsStateWithLifecycle()
     val snap by bridge.snapshot.collectAsStateWithLifecycle()
     val favIds by bridge.favoriteChannelIds.collectAsStateWithLifecycle()
+    val followedShows by stateStore.followedShows.collectAsStateWithLifecycle()
     val hiddenChannels by stateStore.hiddenChannelIds.collectAsStateWithLifecycle()
 
     var channel by remember(initialChannel.id, snap.currentChannelId) { mutableStateOf(initialChannel) }
     var archiveProgramme by remember(initialArchiveProgramme) { mutableStateOf(initialArchiveProgramme) }
+    var sawCatchupActive by remember(initialArchiveProgramme) { mutableStateOf(snap.isCatchupActive) }
     var rowProgrammes by remember { mutableStateOf<List<NuvioProgramme>>(emptyList()) }
     var liveRowTiles by remember { mutableStateOf<List<NuvioTile>>(emptyList()) }
     var hudVisible by remember { mutableStateOf(true) }
@@ -153,6 +155,15 @@ fun NuvioLivePlayerOverlay(
     val seekFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val dateTimeFmt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
+
+    LaunchedEffect(snap.isCatchupActive) {
+        if (snap.isCatchupActive) {
+            sawCatchupActive = true
+        } else if (sawCatchupActive) {
+            archiveProgramme = null
+        }
+    }
 
     val miniChannels by produceState(channelList, channelList) {
         value = if (channelList.isNotEmpty()) channelList
@@ -162,19 +173,19 @@ fun NuvioLivePlayerOverlay(
     val activeChannelId = snap.currentChannelId ?: channel.id
     LaunchedEffect(activeChannelId) {
         repo.getChannel(activeChannelId)?.let { channel = it }
+        if (initialArchiveProgramme == null || activeChannelId != initialChannel.id && !snap.isCatchupActive && sawCatchupActive) {
+            archiveProgramme = null
+        }
         val now = System.currentTimeMillis()
-        val startBound = if (snap.playState == NuvioPlayState.ARCHIVE && archiveProgramme != null) {
-            (archiveProgramme!!.startMs - 7L * 86_400_000L)
+        val activeArch = archiveProgramme
+        val startBound = if (activeArch != null) {
+            (activeArch.startMs - 7L * 86_400_000L)
         } else now - 6L * 3_600_000L
         val endBound = now + 8L * 3_600_000L
         val progs = repo.loadGuideRow(channel, startBound, endBound, withDescription = true)
         rowProgrammes = progs
 
-        val anchor = if (snap.playState == NuvioPlayState.ARCHIVE && archiveProgramme != null) {
-            archiveProgramme
-        } else {
-            progs.firstOrNull { it.isLiveAt(now) } ?: progs.firstOrNull()
-        }
+        val anchor = activeArch ?: (progs.firstOrNull { it.isLiveAt(now) } ?: progs.firstOrNull())
         val showTiles = if (anchor != null) {
             repo.loadShowAirings(anchor, channel, now, pastDays = 7, futureDays = 0)
                 .filter { it.kind != NuvioAiringKind.SOON }
@@ -191,19 +202,11 @@ fun NuvioLivePlayerOverlay(
                 }
         } else emptyList()
         liveRowTiles = if (showTiles.size >= 2) showTiles else repo.loadSameCategoryArchiveTiles(channel, now, limit = 12)
-
-        if (!snap.isCatchupActive) {
-            archiveProgramme = null
-        }
     }
 
     val nowMs = System.currentTimeMillis()
     val shownProgramme = remember(rowProgrammes, archiveProgramme, snap.playState, nowMs) {
-        if (snap.playState == NuvioPlayState.ARCHIVE && archiveProgramme != null) {
-            archiveProgramme
-        } else {
-            rowProgrammes.firstOrNull { it.isLiveAt(nowMs) } ?: rowProgrammes.firstOrNull()
-        }
+        archiveProgramme ?: (rowProgrammes.firstOrNull { it.isLiveAt(nowMs) } ?: rowProgrammes.firstOrNull())
     }
     val nextProgramme = remember(rowProgrammes, shownProgramme, nowMs) {
         val ref = shownProgramme?.stopMs ?: nowMs
@@ -214,8 +217,28 @@ fun NuvioLivePlayerOverlay(
         value = snap.previousChannelId?.let { repo.getChannel(it) }
     }
 
-    val isArchive = snap.playState == NuvioPlayState.ARCHIVE
+    val isArchive = snap.playState == NuvioPlayState.ARCHIVE || archiveProgramme != null
     val allowZap = !isArchive || prefs.liveNoAskInArchive
+    val subtitleTracks = bridge.subtitleTracks()
+    val audioTracks = bridge.audioTracks()
+    val noOverlayOpen = !optionsOpen && !miniGuideOpen && !remoteGuideOpen && !audioPickerOpen && !subtitlePickerOpen
+    val archiveAvailability = remember(channel.id, shownProgramme?.startMs, isArchive, nowMs / 60_000L) {
+        val pr = shownProgramme
+        if (isArchive && pr != null) catchupDepth.availabilityFor(channel, pr, nowMs) else null
+    }
+    val archiveExpiryLabel = archiveAvailability?.let { avail ->
+        val minsTotal = (avail.remainingMs / 60_000L).coerceAtLeast(0L)
+        val hoursTotal = minsTotal / 60L
+        val days = (hoursTotal / 24L).toInt()
+        val remHours = (hoursTotal % 24L).toInt()
+        val remMins = (minsTotal % 60L).toInt()
+        val leftStr = when {
+            days > 0 -> stringResource(R.string.nuvio_player_archive_left_days, days, remHours)
+            hoursTotal > 0L -> stringResource(R.string.nuvio_player_archive_left_hours, hoursTotal.toInt(), remMins)
+            else -> stringResource(R.string.nuvio_player_archive_left_mins, remMins.coerceAtLeast(1))
+        }
+        stringResource(R.string.nuvio_player_archive_until, dateTimeFmt.format(Date(avail.expiresAtMs)), leftStr)
+    }
 
     fun commitScrub() {
         val target = scrubTargetMs ?: return
@@ -428,12 +451,12 @@ fun NuvioLivePlayerOverlay(
         hudVisible = false
     }
 
-    LaunchedEffect(hudVisible, snap.playState) {
+    LaunchedEffect(hudVisible, noOverlayOpen, hasPlaybackError, snap.playState) {
         delay(60L)
-        if (hudVisible) {
-            runCatching { seekFocus.requestFocus() }
-        } else {
-            runCatching { rootFocus.requestFocus() }
+        val target = if (hudVisible && noOverlayOpen) seekFocus else rootFocus
+        repeat(3) {
+            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+            delay(40L)
         }
     }
 
@@ -450,13 +473,17 @@ fun NuvioLivePlayerOverlay(
             audioPickerOpen -> audioPickerOpen = false
             subtitlePickerOpen -> subtitlePickerOpen = false
             endCardNext != null -> endCardNext = null
+            hasPlaybackError -> {
+                bridge.exitPlayer()
+                onExitPlayer()
+            }
             hudLevel == 2 -> hudLevel = 1
             hudLevel == 1 -> {
                 hudLevel = 0
                 hudVisible = false
             }
             hudVisible -> {
-                if (snap.isPaused && snap.playState != NuvioPlayState.ARCHIVE) {
+                if (snap.isPaused && !isArchive) {
                     bridge.resumeIfPaused()
                 }
                 hudVisible = false
@@ -486,8 +513,6 @@ fun NuvioLivePlayerOverlay(
             else -> Unit
         }
     }
-
-    val noOverlayOpen = !optionsOpen && !miniGuideOpen && !remoteGuideOpen && !audioPickerOpen && !subtitlePickerOpen
 
     Box(
         Modifier
@@ -630,11 +655,11 @@ fun NuvioLivePlayerOverlay(
                     touchTick++
                     when (code) {
                         android.view.KeyEvent.KEYCODE_PROG_RED -> {
-                            subtitlePickerOpen = true
+                            if (subtitleTracks.isNotEmpty()) subtitlePickerOpen = true
                             return@onPreviewKeyEvent true
                         }
                         android.view.KeyEvent.KEYCODE_PROG_GREEN -> {
-                            audioPickerOpen = true
+                            if (audioTracks.isNotEmpty()) audioPickerOpen = true
                             return@onPreviewKeyEvent true
                         }
                         android.view.KeyEvent.KEYCODE_PROG_YELLOW -> {
@@ -729,12 +754,16 @@ fun NuvioLivePlayerOverlay(
                     horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    when (snap.playState) {
-                        NuvioPlayState.LIVE -> {
+                    when {
+                        isArchive -> {
+                            NuvioStatusDot(NuvioCardStatus.Archive)
+                            NuvioTag(stringResource(R.string.nuvio_status_archive), NuvioTagKind.Archive)
+                        }
+                        snap.playState == NuvioPlayState.LIVE -> {
                             NuvioStatusDot(NuvioCardStatus.Live)
                             NuvioTag(stringResource(R.string.nuvio_status_live), NuvioTagKind.Live)
                         }
-                        NuvioPlayState.DELAY -> {
+                        snap.playState == NuvioPlayState.DELAY -> {
                             val mins = (snap.timeshiftOffsetSec ?: 0) / 60
                             val secs = (snap.timeshiftOffsetSec ?: 0) % 60
                             NuvioStatusDot(NuvioCardStatus.Delay)
@@ -743,14 +772,27 @@ fun NuvioLivePlayerOverlay(
                                 NuvioTagKind.Delay,
                             )
                         }
-                        NuvioPlayState.ARCHIVE -> {
+                        else -> {
                             NuvioStatusDot(NuvioCardStatus.Archive)
                             NuvioTag(stringResource(R.string.nuvio_status_archive), NuvioTagKind.Archive)
                         }
                     }
-                    NuvioText(channel.displayName, variant = NuvioTextVariant.TitleSection, lines = 1)
-                    val aCount = bridge.audioTracks().size
-                    val sCount = bridge.subtitleTracks().size
+                    val topTitle = if (isArchive && shownProgramme != null) {
+                        shownProgramme.title
+                    } else {
+                        channel.displayName
+                    }
+                    NuvioText(topTitle, variant = NuvioTextVariant.TitleSection, lines = 1)
+                    if (isArchive && shownProgramme != null) {
+                        NuvioText(
+                            text = channel.displayName,
+                            variant = NuvioTextVariant.LabelSmall,
+                            tone = NuvioTone.Secondary,
+                            lines = 1,
+                        )
+                    }
+                    val aCount = audioTracks.size
+                    val sCount = subtitleTracks.size
                     if (aCount > 0 || sCount > 0) {
                         NuvioTag(
                             text = stringResource(R.string.nuvio_player_stream_info, "A:$aCount", "S:$sCount"),
@@ -834,21 +876,37 @@ fun NuvioLivePlayerOverlay(
                     }
 
                     shownProgramme?.let { pr ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            NuvioText(pr.title, variant = NuvioTextVariant.TitleScreen, lines = 1, modifier = Modifier.weight(1f, fill = false))
-                            if (pr.hasSubtitles) NuvioTag(stringResource(R.string.nuvio_a11y_subtitles), NuvioTagKind.Accessibility)
-                            if (pr.hasAudioDescription) NuvioTag(stringResource(R.string.nuvio_a11y_ad), NuvioTagKind.Accessibility)
-                            if (pr.hasSignLanguage) NuvioTag(stringResource(R.string.nuvio_a11y_sl), NuvioTagKind.Accessibility)
-                            Spacer(Modifier.weight(1f))
-                            NuvioText(
-                                "${timeFmt.format(Date(pr.startMs))} – ${timeFmt.format(Date(pr.stopMs))}",
-                                variant = NuvioTextVariant.LabelSmall,
-                                tone = NuvioTone.Secondary,
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                NuvioText(pr.title, variant = NuvioTextVariant.TitleScreen, lines = 1, modifier = Modifier.weight(1f, fill = false))
+                                pr.episodeLabel?.let { NuvioTag(it, NuvioTagKind.Chip) }
+                                if (pr.hasSubtitles) NuvioTag(stringResource(R.string.nuvio_a11y_subtitles), NuvioTagKind.Accessibility)
+                                if (pr.hasAudioDescription) NuvioTag(stringResource(R.string.nuvio_a11y_ad), NuvioTagKind.Accessibility)
+                                if (pr.hasSignLanguage) NuvioTag(stringResource(R.string.nuvio_a11y_sl), NuvioTagKind.Accessibility)
+                                Spacer(Modifier.weight(1f))
+                                val airRange = if (isArchive) {
+                                    "${dateTimeFmt.format(Date(pr.startMs))} – ${timeFmt.format(Date(pr.stopMs))}"
+                                } else {
+                                    "${timeFmt.format(Date(pr.startMs))} – ${timeFmt.format(Date(pr.stopMs))}"
+                                }
+                                NuvioText(
+                                    airRange,
+                                    variant = NuvioTextVariant.LabelSmall,
+                                    tone = NuvioTone.Secondary,
+                                )
+                            }
+                            if (archiveExpiryLabel != null) {
+                                NuvioText(
+                                    text = archiveExpiryLabel,
+                                    variant = NuvioTextVariant.LabelSmall,
+                                    tone = NuvioTone.Secondary,
+                                    lines = 1,
+                                )
+                            }
                         }
                     }
 
@@ -960,13 +1018,24 @@ fun NuvioLivePlayerOverlay(
                             }
                         }
                         item {
-                            val isFav = channel.id in favIds
+                            val showKey = shownProgramme?.title?.let { NuvioShowIdentity.showKey(it) }.orEmpty()
+                            val isFav = if (isArchive && shownProgramme != null) {
+                                showKey.isNotEmpty() && followedShows.any { it.showKey == showKey }
+                            } else {
+                                channel.id in favIds
+                            }
                             NuvioButton(
                                 label = stringResource(R.string.nuvio_player_fav),
                                 icon = "heart",
                                 kind = NuvioButtonKind.Chip,
                                 selected = isFav,
-                                onClick = { bridge.toggleFavorite(channel.id) },
+                                onClick = {
+                                    if (isArchive && shownProgramme != null) {
+                                        stateStore.toggleFollowShow(shownProgramme.title)
+                                    } else {
+                                        bridge.toggleFavorite(channel.id)
+                                    }
+                                },
                             )
                         }
                         shownProgramme?.let { pr ->
@@ -988,13 +1057,15 @@ fun NuvioLivePlayerOverlay(
                                 onClick = { hudLevel = if (hudLevel == 2) 1 else 2 },
                             )
                         }
-                        item {
-                            NuvioButton(
-                                icon = "subtitles",
-                                kind = NuvioButtonKind.Icon,
-                                small = true,
-                                onClick = { subtitlePickerOpen = true },
-                            )
+                        if (subtitleTracks.isNotEmpty()) {
+                            item {
+                                NuvioButton(
+                                    icon = "subtitles",
+                                    kind = NuvioButtonKind.Icon,
+                                    small = true,
+                                    onClick = { subtitlePickerOpen = true },
+                                )
+                            }
                         }
                         item {
                             NuvioButton(
@@ -1070,7 +1141,7 @@ fun NuvioLivePlayerOverlay(
                         }
                     }
 
-                    // Poziom 2: Szczegoly EPG i informacje o kanale
+                    // Poziom 2: Szczegoly EPG i informacje o programie / kanale
                     if (hudLevel >= 2 && shownProgramme != null) {
                         NuvioSurface(kind = NuvioSurfaceKind.Tray, shape = RoundedCornerShape(NuvioRadius.Radius16)) {
                             Column(
@@ -1078,13 +1149,23 @@ fun NuvioLivePlayerOverlay(
                                 verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
                             ) {
                                 NuvioText(
-                                    stringResource(R.string.nuvio_player_details_info),
+                                    stringResource(R.string.nuvio_player_programme_info),
                                     variant = NuvioTextVariant.Caption,
                                     tone = NuvioTone.Tertiary,
                                     upper = true,
                                 )
+                                val metaLine = listOfNotNull(
+                                    shownProgramme.title,
+                                    shownProgramme.episodeLabel,
+                                    shownProgramme.category?.takeIf { it.isNotBlank() },
+                                    channel.displayName,
+                                ).joinToString(" · ")
+                                NuvioText(metaLine, variant = NuvioTextVariant.LabelSmall, lines = 1)
+                                archiveExpiryLabel?.let {
+                                    NuvioText(it, variant = NuvioTextVariant.BodySmall, tone = NuvioTone.Secondary, lines = 1)
+                                }
                                 shownProgramme.description?.let {
-                                    NuvioText(it, variant = NuvioTextVariant.BodySmall, tone = NuvioTone.Secondary, lines = 3)
+                                    NuvioText(it, variant = NuvioTextVariant.BodySmall, tone = NuvioTone.Secondary, lines = 5)
                                 }
                             }
                         }
@@ -1122,7 +1203,7 @@ fun NuvioLivePlayerOverlay(
         if (audioPickerOpen) {
             NuvioTrackPickerPanel(
                 title = stringResource(R.string.nuvio_player_audio),
-                tracks = bridge.audioTracks(),
+                tracks = audioTracks,
                 allowDisable = false,
                 onSelect = { bridge.selectAudioTrack(it) },
                 onDismiss = { audioPickerOpen = false },
@@ -1131,7 +1212,7 @@ fun NuvioLivePlayerOverlay(
         if (subtitlePickerOpen) {
             NuvioTrackPickerPanel(
                 title = stringResource(R.string.nuvio_a11y_subtitles),
-                tracks = bridge.subtitleTracks(),
+                tracks = subtitleTracks,
                 allowDisable = true,
                 onSelect = { bridge.selectSubtitleTrack(it) },
                 onDisable = { bridge.selectSubtitleTrack(null) },

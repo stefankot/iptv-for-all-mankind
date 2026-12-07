@@ -45,11 +45,24 @@ class NuvioCatchupDepth(
         return max.coerceIn(DEFAULT_FALLBACK_DAYS, MAX_DAYS)
     }
 
-    fun hoursLeft(channel: NuvioChannel, programme: NuvioProgramme, nowMs: Long): Int? {
+    data class ArchiveAvailability(
+        val expiresAtMs: Long,
+        val remainingMs: Long,
+    )
+
+    fun availabilityFor(channel: NuvioChannel, programme: NuvioProgramme, nowMs: Long): ArchiveAvailability? {
         if (!channel.catchup || programme.stopMs > nowMs) return null
         val days = realDaysFor(channel)
         if (days <= 0) return null
-        val left = ((programme.startMs + days * DAY_MS - nowMs) / HOUR_MS).toInt()
+        val expiresAtMs = programme.startMs + days * DAY_MS
+        val remainingMs = expiresAtMs - nowMs
+        if (remainingMs < 0L) return null
+        return ArchiveAvailability(expiresAtMs = expiresAtMs, remainingMs = remainingMs)
+    }
+
+    fun hoursLeft(channel: NuvioChannel, programme: NuvioProgramme, nowMs: Long): Int? {
+        val avail = availabilityFor(channel, programme, nowMs) ?: return null
+        val left = (avail.remainingMs / HOUR_MS).toInt()
         return left.takeIf { it in 0 until EXPIRY_SHOW_HOURS }
     }
 

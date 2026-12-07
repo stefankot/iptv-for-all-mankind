@@ -542,9 +542,17 @@ fun NuvioTrackPickerPanel(
     val p = NuvioColor
     BackHandler(onBack = onDismiss)
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        delay(50L)
-        runCatching { firstFocus.requestFocus() }
+    val selectedTrackIdx = remember(tracks) { tracks.indexOfFirst { it.selected } }
+    val focusDisableRow = allowDisable && onDisable != null && selectedTrackIdx < 0
+    val focusTrackIdx = if (!focusDisableRow && tracks.isNotEmpty()) selectedTrackIdx.coerceAtLeast(0) else -1
+    val focusCloseFallback = !focusDisableRow && focusTrackIdx < 0
+
+    LaunchedEffect(tracks, allowDisable) {
+        delay(60L)
+        repeat(3) {
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+            delay(50L)
+        }
     }
 
     Box(
@@ -566,10 +574,10 @@ fun NuvioTrackPickerPanel(
                 if (allowDisable && onDisable != null) {
                     item {
                         NuvioListRow(
-                            label = stringResource(R.string.nuvio_search_clear),
+                            label = stringResource(R.string.nuvio_subtitles_off),
                             selected = tracks.none { it.selected },
                             trailing = if (tracks.none { it.selected }) NuvioTrailing.Check else NuvioTrailing.None,
-                            focusRequester = if (tracks.none { it.selected }) firstFocus else null,
+                            focusRequester = if (focusDisableRow) firstFocus else null,
                             onClick = {
                                 onDisable()
                                 onDismiss()
@@ -577,13 +585,12 @@ fun NuvioTrackPickerPanel(
                         )
                     }
                 }
-                items(tracks, key = { it.id }) { t ->
-                    val shouldFocus = t.selected || (!allowDisable && tracks.firstOrNull()?.id == t.id)
+                itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }) { idx, t ->
                     NuvioListRow(
                         label = t.label,
                         selected = t.selected,
                         trailing = if (t.selected) NuvioTrailing.Check else NuvioTrailing.None,
-                        focusRequester = if (shouldFocus) firstFocus else null,
+                        focusRequester = if (idx == focusTrackIdx) firstFocus else null,
                         onClick = {
                             onSelect(t.id)
                             onDismiss()
@@ -592,6 +599,12 @@ fun NuvioTrackPickerPanel(
                 }
             }
             Spacer(Modifier.height(NuvioSpacing.Space4))
+            NuvioListRow(
+                label = stringResource(R.string.nuvio_action_close),
+                icon = "close",
+                focusRequester = if (focusCloseFallback) firstFocus else null,
+                onClick = onDismiss,
+            )
         }
     }
 }

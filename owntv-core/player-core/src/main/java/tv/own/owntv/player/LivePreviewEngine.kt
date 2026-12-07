@@ -1745,11 +1745,7 @@ class LivePreviewEngine(
         _state.value = State.LOADING
         _buffering.value = true
         runCatching {
-            // A LoadControl is fixed when the player is constructed, and this engine keeps ONE player alive
-            // across tunes — so a setting changed while nothing was playing, or a per-playlist override that
-            // differs from the last channel's, would otherwise never take effect (the "Pre-buffer
-            // does nothing" report). Drop the player whenever the numbers it was built with no longer match.
-            val wanted = LiveBuffer.loadControlFor(effectiveLiveBufferSecs(), effectivePrerollSecs())
+            val wanted = wantedLoadControl()
             if (player != null && (builtLoadControl != wanted || (memoryPressure && !builtLowRam) || builtTunneled != wantTunneling() ||
                     builtHwDecoding != hwDecodingEnabled)) {
                 LiveDiagnosticsLog.event("player stale (load_control was=$builtLoadControl want=$wanted, hw decoding was=$builtHwDecoding want=$hwDecodingEnabled) — rebuilding player")
@@ -3303,9 +3299,11 @@ class LivePreviewEngine(
             // No FLAG_DETECT_ACCESS_UNITS: it makes the H.264 reader split pictures itself, which hands
             // the decoder frames with repeated timestamps; MediaTek (c2.mtk.avc) and V4L2 (c2.v4l2.avc)
             // decoders then show a few frames and freeze while the sound plays on. HEVC is not affected.
-            // Not FLAG_ALLOW_NON_IDR_KEYFRAMES either: a feed with no IDR never renders a first frame, and
-            // that case already ends on mpv, which plays it.
-            val tsFlags = 0
+            // Fast first frame (matching NuvioFork LiveTvPreview / LiveTvTsFlags): many broadcast restreams
+            // send H.264 with rare IDR frames and frequent recovery-point I-frames; allowing non-IDR
+            // keyframes avoids waiting several seconds before decoding the first picture.
+            // Keep FLAG_DETECT_ACCESS_UNITS disabled (MediaTek/V4L2 H.264 timestamp repeat freeze).
+            val tsFlags = androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
             val cc1 = androidx.media3.common.Format.Builder()
                 .setSampleMimeType(androidx.media3.common.MimeTypes.APPLICATION_CEA608)
                 .setAccessibilityChannel(1) // CC1 — the standard primary caption channel
@@ -3324,6 +3322,7 @@ class LivePreviewEngine(
                 // Read per playlist load, so the setting needs no cache reset.
                 .setPlaylistParserFactory(SdrVariants.ParserFactory { preferSdr })
                 .setExtractorFactory(DefaultHlsExtractorFactory(tsFlags, true))
+                .setAllowChunklessPreparation(true)
                 // Media3 defaults this to zero, which it documents as an *infinite* timeout: a rendition
                 // whose chunk can't be timestamp-aligned with the primary one parks its loading thread in
                 // an unbounded wait(), so that track never produces a sample and the player sits in
@@ -3412,6 +3411,25 @@ class LivePreviewEngine(
         }
     }
 
+    /**
+     * Guide previews stay muted until promoted to full screen; start them on a 500 ms first-frame
+     * threshold while keeping the 2 s socket idle window (`max - min == 2 s`) required by raw TS.
+     */
+    private fun wantedLoadControl(): LiveBuffer.LoadControlMs {
+        val secs = effectiveLiveBufferSecs()
+        val preroll = effectivePrerollSecs()
+        return if (muted && secs == null && preroll == 0) {
+            LiveBuffer.LoadControlMs(
+                minBufferMs = 2_000,
+                maxBufferMs = 4_000,
+                bufferForPlaybackMs = 500,
+                bufferForPlaybackAfterRebufferMs = 1_000,
+            )
+        } else {
+            LiveBuffer.loadControlFor(secs, preroll)
+        }
+    }
+
     private fun build(): ExoPlayer {
         // Tuned for raw MPEG-TS live (Xtream `.ts`, no HLS manifest): ONE long-lived HTTP response, where
         // ExoPlayer stops reading the socket once the buffer is full and resumes only after it drains back
@@ -3439,7 +3457,7 @@ class LivePreviewEngine(
         // Media3 honours that for HLS/DASH only. The preset now drives the depth (keeping the 2 s idle
         // window at every setting), and the new "Pre-buffer" drives the start thresholds.
         // Balanced + Off reproduces the previous constants exactly.
-        val lc = LiveBuffer.loadControlFor(effectiveLiveBufferSecs(), effectivePrerollSecs()).also { builtLoadControl = it }
+        val lc = wantedLoadControl().also { builtLoadControl = it }
         val lowRam = budget.lowSpec || memoryPressure
         builtLowRam = lowRam
         val defaultBytes = if (lowRam) LOW_RAM_TARGET_BYTES else TARGET_BUFFER_BYTES

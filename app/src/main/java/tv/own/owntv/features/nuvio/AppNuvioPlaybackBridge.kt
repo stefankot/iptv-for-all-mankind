@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -145,12 +146,13 @@ private class AppNuvioPlaybackBridge(
 
     @Volatile
     private var fullscreenActive = false
+    private var launchJob: Job? = null
 
     init {
         ramGuard.onStopPreview = {
-            fullscreenActive = false
-            liveVm.stopPreview()
-            liveVm.player.stop()
+            if (!fullscreenActive) {
+                liveVm.stopPreview()
+            }
         }
     }
 
@@ -166,7 +168,8 @@ private class AppNuvioPlaybackBridge(
             liveVm.stopPreview()
         }
         fullscreenActive = true
-        scope.launch {
+        launchJob?.cancel()
+        launchJob = scope.launch {
             val zapEntities = if (zapChannelIds.isEmpty()) {
                 emptyList()
             } else {
@@ -188,7 +191,8 @@ private class AppNuvioPlaybackBridge(
             liveVm.stopPreview()
         }
         fullscreenActive = true
-        scope.launch {
+        launchJob?.cancel()
+        launchJob = scope.launch {
             val chEntity = withContext(Dispatchers.IO) { repo.getChannelEntity(channelId) } ?: return@launch
             val epgEntity = EpgProgrammeEntity(
                 id = programme.id,
@@ -208,7 +212,8 @@ private class AppNuvioPlaybackBridge(
             liveVm.stopPreview()
         }
         fullscreenActive = true
-        scope.launch {
+        launchJob?.cancel()
+        launchJob = scope.launch {
             val chEntity = withContext(Dispatchers.IO) { repo.getChannelEntity(channelId) } ?: return@launch
             liveVm.playCatchupAt(chEntity, offsetSec)
         }
@@ -236,6 +241,8 @@ private class AppNuvioPlaybackBridge(
     }
 
     override fun stopAll() {
+        launchJob?.cancel()
+        launchJob = null
         fullscreenActive = false
         liveVm.stopPreview()
         liveVm.clearLiveOnExo()
@@ -243,6 +250,8 @@ private class AppNuvioPlaybackBridge(
     }
 
     override fun exitPlayer() {
+        launchJob?.cancel()
+        launchJob = null
         fullscreenActive = false
         liveVm.onFullscreenExited()
         liveVm.player.stop()

@@ -229,4 +229,10 @@
     <string name="nuvio_detail_fav_added">W ulubionych</string>
     <string name="nuvio_discover_fav_shows">Ulubione programy</string>
     <string name="nuvio_resume_at">Wznów · %1$s</string>
+    <string name="nuvio_subtitles_off">Wyłącz napisy</string>
+    <string name="nuvio_player_programme_info">Informacje o programie</string>
+    <string name="nuvio_player_archive_until">Emisja programu dostępna do: %1$s (zostało %2$s)</string>
+    <string name="nuvio_player_archive_left_days">%1$d d %2$d godz.</string>
+    <string name="nuvio_player_archive_left_hours">%1$d godz. %2$d min</string>
+    <string name="nuvio_player_archive_left_mins">%1$d min</string>
 </resources>
