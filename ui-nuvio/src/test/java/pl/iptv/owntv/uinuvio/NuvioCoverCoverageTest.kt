@@ -54,8 +54,7 @@ class NuvioCoverCoverageTest {
         )
 
         val queries = NuvioTitleNormalizer.coverSearchQueries("FILM: Bez śladu 6: Zakręt (14)")
-        assertEquals("Bez śladu 6", queries[0])
-        assertEquals("Bez śladu", queries[1])
+        assertEquals(listOf("Bez śladu 6: Zakręt", "Bez śladu 6", "Bez śladu"), queries)
 
         assertEquals("PL", KeFreeChannels.countryOfTvgId("TVP1.pl@HD"))
         assertEquals("UK", KeFreeChannels.countryOfTvgId("BBCOne.gb@SD"))
