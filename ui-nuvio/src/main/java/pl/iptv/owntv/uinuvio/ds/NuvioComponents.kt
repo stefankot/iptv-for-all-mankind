@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -535,6 +536,13 @@ fun NuvioPanelOverlay(
     }
 }
 
+@Immutable
+data class NuvioSeekMarker(
+    val startFraction: Float,
+    val endFraction: Float,
+    val color: Color? = null,
+)
+
 @Composable
 fun NuvioSeekBar(
     fraction: Float,
@@ -543,9 +551,11 @@ fun NuvioSeekBar(
     modifier: Modifier = Modifier,
     bufferFraction: Float? = null,
     knobFraction: Float = fraction,
+    markers: List<NuvioSeekMarker> = emptyList(),
 ) {
     val p = NuvioColor
     val barH = if (focused) NuvioSize.TrackHFocus else NuvioSize.TrackH
+    val clampedProgress = fraction.coerceIn(0f, 1f)
     Box(
         modifier = modifier.height(NuvioSize.Knob + 12.dp),
         contentAlignment = Alignment.CenterStart,
@@ -569,10 +579,45 @@ fun NuvioSeekBar(
             Box(
                 Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                    .fillMaxWidth(clampedProgress)
                     .clip(CircleShape)
                     .background(color),
             )
+            if (markers.isNotEmpty()) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val minW = 3.dp.toPx()
+                    val edgePad = 4.dp.toPx()
+                    val sepW = 1.dp.toPx()
+                    for (m in markers) {
+                        val s = m.startFraction.coerceIn(0f, 1f)
+                        val e = m.endFraction.coerceIn(s, 1f)
+                        val x0 = size.width * s
+                        val x1 = maxOf(size.width * e, x0 + minW).coerceAtMost(size.width)
+                        val w = (x1 - x0).coerceAtLeast(0f)
+                        if (w <= 0f) continue
+                        val baseColor = m.color ?: p.delay
+                        val fillAlpha = if (e <= clampedProgress) 0.72f else 0.95f
+                        drawRect(
+                            color = baseColor.copy(alpha = fillAlpha),
+                            topLeft = androidx.compose.ui.geometry.Offset(x0, 0f),
+                            size = androidx.compose.ui.geometry.Size(w, size.height),
+                        )
+                        if (w > edgePad) {
+                            val sepColor = p.bg.copy(alpha = 0.65f)
+                            drawRect(
+                                color = sepColor,
+                                topLeft = androidx.compose.ui.geometry.Offset(x0, 0f),
+                                size = androidx.compose.ui.geometry.Size(sepW, size.height),
+                            )
+                            drawRect(
+                                color = sepColor,
+                                topLeft = androidx.compose.ui.geometry.Offset((x1 - sepW).coerceAtLeast(x0), 0f),
+                                size = androidx.compose.ui.geometry.Size(sepW, size.height),
+                            )
+                        }
+                    }
+                }
+            }
         }
         val k = knobFraction.coerceIn(0f, 1f)
         androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(NuvioSize.Knob + 8.dp)) {

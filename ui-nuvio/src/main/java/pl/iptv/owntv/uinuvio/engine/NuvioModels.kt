@@ -119,6 +119,10 @@ data class NuvioUiPrefsState(
     val remindersEnabled: Boolean = true,
     val liveNoAskInArchive: Boolean = false,
     val hiddenDiscoverRows: Set<String> = emptySet(),
+    val adSkipEnabled: Boolean = true,
+    val adSkipAuto: Boolean = false,
+    val adSkipParallel: Int = 6,
+    val adSkipBlackDetect: Boolean = true,
 )
 
 @Immutable

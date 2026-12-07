@@ -2,6 +2,9 @@ package pl.iptv.owntv.uinuvio.di
 
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
+import pl.iptv.owntv.uinuvio.adskip.AdSkipDetector
+import pl.iptv.owntv.uinuvio.adskip.AdSkipMemory
+import pl.iptv.owntv.uinuvio.adskip.LiveTvAdSkipController
 import pl.iptv.owntv.uinuvio.catchup.NuvioAiringRace
 import pl.iptv.owntv.uinuvio.catchup.NuvioArchiveOffer
 import pl.iptv.owntv.uinuvio.catchup.NuvioCatchupDepth
@@ -39,4 +42,7 @@ val uiNuvioModule = module {
     single { NuvioArchiveOffer(get(), get()) }
     single { NuvioCoverResolver(androidContext(), get()) }
     single { NuvioProgrammeMetaResolver(androidContext(), get()) }
+    single { AdSkipMemory(androidContext()) }
+    single { AdSkipDetector(get(), get()) }
+    single { LiveTvAdSkipController(get(), get(), get()) }
 }

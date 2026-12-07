@@ -74,6 +74,10 @@ class NuvioEngineRepository(
         sourceDao.getById(sourceId)
     }
 
+    suspend fun sourceUserAgent(sourceId: Long): String? = withContext(Dispatchers.IO) {
+        sourceDao.getById(sourceId)?.userAgent
+    }
+
     private val polishCatRegex = Regex("""(^|[\s|:\-\[\(])PL([\s|:\-\]\)]|$)""")
 
     private suspend fun loadActiveSourcesMeta(sourceIds: List<Long>): List<SourceEntity> =
@@ -372,11 +376,29 @@ class NuvioEngineRepository(
             matchingRows
         }
 
-        val extrasByKey = loadExtrasFor(poolRows.take(260))
+        val prefCanon = NuvioCountryDetector.canonicalCode(prefCountry)
+        val matchedForExtras = ArrayList<EpgProgrammeEntity>(60)
+        for (row in poolRows) {
+            val epgKey = row.epgChannelId.trim().lowercase(Locale.ROOT)
+            val ch = channelByKey[epgKey] ?: continue
+            val isPrefCountry = NuvioCountryDetector.matchesCategoryName(ch.categoryName ?: ch.name, prefCountry) ||
+                NuvioCountryDetector.detect(ch.name, ch.categoryName)?.let { NuvioCountryDetector.canonicalCode(it) == prefCanon } == true
+            if (onlyCountry && !isPrefCountry) continue
+            if (category != null) {
+                val chMatch = NuvioEpgCategories.classifyChannelName(ch.name, ch.categoryName) == category
+                val prMatch = NuvioEpgCategories.classifyProgrammeCategory(row.categories, row.title) == category
+                if (!prMatch && !chMatch) continue
+            }
+            val isLive = nowMs in row.startMs until row.stopMs
+            val isArch = !isLive && row.stopMs <= nowMs && ch.catchup
+            if (!isLive && !isArch) continue
+            matchedForExtras.add(row)
+            if (matchedForExtras.size >= 60) break
+        }
+        val extrasByKey = loadExtrasFor(matchedForExtras)
         val followedKeys = stateStore.followedShows.value.map { it.showKey }.toSet()
         val habitKeys = NuvioHabitEngine.scoreForWindow(stateStore.habitEvents.value, nowMs).map { it.showKey }.toSet()
         val hideSports = prefs.hideSportsScores
-        val prefCanon = NuvioCountryDetector.canonicalCode(prefCountry)
 
         val bestByShow = LinkedHashMap<String, Pair<Int, NuvioTile>>(limit * 2)
         for (row in poolRows) {
@@ -469,9 +491,8 @@ class NuvioEngineRepository(
             adult = router.isAdultUnlocked(),
             tidy = router.isTidyViewEnabled(),
         )
-        val extrasByKey = loadExtrasFor(rows.take(220))
         val hideSports = prefs.hideSportsScores
-        val out = ArrayList<Pair<NuvioChannel, NuvioProgramme>>(limit)
+        val selectedPairs = ArrayList<Pair<EpgProgrammeEntity, NuvioChannel>>(limit)
         val seenShows = HashSet<String>(limit * 2)
         for (row in rows) {
             val ch = channelByKey[row.epgChannelId.trim().lowercase(Locale.ROOT)] ?: continue
@@ -482,14 +503,18 @@ class NuvioEngineRepository(
             if (!isPlayable) continue
             val showKey = NuvioShowIdentity.normalizeTitle(row.title)
             if (showKey.isEmpty() || !seenShows.add(showKey)) continue
+            selectedPairs.add(row to ch)
+            if (selectedPairs.size >= limit) break
+        }
+        val extrasByKey = loadExtrasFor(selectedPairs.map { it.first })
+        val out = selectedPairs.map { (row, ch) ->
             val pr = row.toNuvioProgramme(
                 channelCategory = ch.categoryName,
                 channelLogo = ch.logoUrl,
                 hideSportsScores = hideSports,
                 extra = extrasByKey["${row.sourceId}|${row.epgChannelId}|${row.startMs}"],
             )
-            out.add(ch to pr)
-            if (out.size >= limit) break
+            ch to pr
         }
         discoverCatalogCache = cacheKey to (nowMs to out)
         out

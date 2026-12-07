@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import pl.iptv.owntv.uinuvio.R
+import pl.iptv.owntv.uinuvio.ds.NuvioCardStatus
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
 import pl.iptv.owntv.uinuvio.ds.NuvioGradient
 import pl.iptv.owntv.uinuvio.ds.NuvioMedia
@@ -31,7 +34,6 @@ import pl.iptv.owntv.uinuvio.ds.NuvioRadius
 import pl.iptv.owntv.uinuvio.ds.NuvioSize
 import pl.iptv.owntv.uinuvio.ds.NuvioSpacing
 import pl.iptv.owntv.uinuvio.ds.NuvioStatusDot
-import pl.iptv.owntv.uinuvio.ds.NuvioCardStatus
 import pl.iptv.owntv.uinuvio.ds.NuvioTag
 import pl.iptv.owntv.uinuvio.ds.NuvioTagKind
 import pl.iptv.owntv.uinuvio.ds.NuvioText
@@ -45,9 +47,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Podglad wideo 640x360 dp w przewodniku z twardym limitem 1 dekodera na Androidzie 11.
- * Oczekuje 1200 ms po zmianie zaznaczenia kanalu przed uruchomieniem strumienia,
- * zwalnia dekoder przy wyjsciu lub w trybie ograniczonego ruchu.
+ * Podgląd wideo w przewodniku 1:1 ze skórką Niunia (`NiuniaLivePreview.kt`):
+ * w trybie głównego ekranu (TopEnd) rozlewa się do prawej górnej krawędzi ekranu
+ * z podwójnym zanikaniem w lewo i w dół oraz z limitem 1 dekodera na Androidzie 11.
  */
 @Composable
 fun NuvioLivePreviewBox(
@@ -76,13 +78,20 @@ fun NuvioLivePreviewBox(
         onDispose { bridge.stopPreview() }
     }
 
-    val shape = RoundedCornerShape(NuvioRadius.Radius16)
+    val p = NuvioColor
     val nowMs = System.currentTimeMillis()
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
+    val baseModifier = if (showOverlayChrome) {
+        modifier
+            .size(NuvioSize.PreviewW, NuvioSize.PreviewH)
+            .clip(RoundedCornerShape(NuvioRadius.Radius16))
+    } else {
+        modifier
+    }
+
     Box(
-        modifier = (if (showOverlayChrome) modifier.size(NuvioSize.PreviewW, NuvioSize.PreviewH) else modifier)
-            .clip(shape)
+        modifier = baseModifier
             .background(NuvioGradient.fallbackTileBrush(channel?.displayName ?: "Nuvio")),
     ) {
         if (shouldStream && channel != null && activePreviewChannelId == channel.id) {
@@ -92,14 +101,14 @@ fun NuvioLivePreviewBox(
             val hasProgCover = !programme?.imageUrl.isNullOrBlank()
             Box(
                 Modifier.fillMaxSize(),
-                contentAlignment = if (hasProgCover) Alignment.Center else Alignment.TopCenter,
+                contentAlignment = if (hasProgCover) Alignment.Center else Alignment.Center,
             ) {
                 if (!cover.isNullOrBlank()) {
                     NuvioMedia(
                         src = cover,
                         alt = channel?.displayName ?: "",
                         modifier = if (hasProgCover) Modifier.fillMaxSize()
-                        else Modifier.padding(top = NuvioSpacing.Space16).size(132.dp, 54.dp),
+                        else Modifier.size(144.dp, 64.dp),
                         contentScale = if (hasProgCover) ContentScale.Crop else ContentScale.Fit,
                     )
                 } else {
@@ -108,13 +117,41 @@ fun NuvioLivePreviewBox(
                         variant = NuvioTextVariant.TitleScreen,
                         tone = NuvioTone.Secondary,
                         lines = 2,
-                        modifier = Modifier.padding(top = NuvioSpacing.Space20),
+                        modifier = Modifier.padding(NuvioSpacing.Space20),
                     )
                 }
             }
         }
 
-        if (showOverlayChrome) {
+        if (!showOverlayChrome) {
+            // Zanikanie w lewo i w dół 1:1 z NiuniaLivePreview + dolny pas maskujący subpiksele TextureView.
+            Box(Modifier.matchParentSize().background(NuvioGradient.previewFadeLeft(p.bg)))
+            Box(Modifier.matchParentSize().background(NuvioGradient.previewFadeBottom(p.bg)))
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .offset(y = 4.dp)
+                    .background(p.bg),
+            )
+            if (channel != null) {
+                val (tagLabel, tagKind) = when {
+                    isUnavailable -> stringResource(R.string.nuvio_status_unavailable) to NuvioTagKind.Status
+                    programme != null && programme.isPastAt(nowMs) && channel.catchup ->
+                        stringResource(R.string.nuvio_preview_archive_tag, channel.displayName) to NuvioTagKind.Archive
+                    else ->
+                        stringResource(R.string.nuvio_preview_live_tag, channel.displayName) to NuvioTagKind.Live
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = NuvioSpacing.Space40, bottom = 72.dp),
+                ) {
+                    NuvioTag(text = tagLabel, kind = tagKind)
+                }
+            }
+        } else {
             Column(
                 Modifier
                     .align(Alignment.BottomStart)

@@ -144,6 +144,8 @@ class NuvioStateStore(
         val startOn = runCatching { NuvioStartDestination.valueOf(startName ?: "GUIDE") }
             .getOrDefault(NuvioStartDestination.GUIDE)
         val hiddenDiscover = prefsSp.getStringSet("hidden_discover_rows", emptySet())?.toSet().orEmpty()
+        val rawPar = prefsSp.getInt("live_tv_adskip_parallel", 6)
+        val par = if (rawPar == 4 || rawPar == 6 || rawPar == 8) rawPar else 6
         return NuvioUiPrefsState(
             nuvioUiEnabled = prefsSp.getBoolean("nuvio_ui_enabled", true),
             startOn = startOn,
@@ -159,6 +161,10 @@ class NuvioStateStore(
             remindersEnabled = prefsSp.getBoolean("reminders_enabled", true),
             liveNoAskInArchive = prefsSp.getBoolean("live_no_ask_archive", false),
             hiddenDiscoverRows = hiddenDiscover,
+            adSkipEnabled = prefsSp.getBoolean("live_tv_adskip_enabled", true),
+            adSkipAuto = prefsSp.getBoolean("live_tv_adskip_auto", false),
+            adSkipParallel = par,
+            adSkipBlackDetect = prefsSp.getBoolean("live_tv_adskip_black", true),
         )
     }
 
@@ -180,6 +186,10 @@ class NuvioStateStore(
             .putBoolean("reminders_enabled", next.remindersEnabled)
             .putBoolean("live_no_ask_archive", next.liveNoAskInArchive)
             .putStringSet("hidden_discover_rows", next.hiddenDiscoverRows)
+            .putBoolean("live_tv_adskip_enabled", next.adSkipEnabled)
+            .putBoolean("live_tv_adskip_auto", next.adSkipAuto)
+            .putInt("live_tv_adskip_parallel", next.adSkipParallel)
+            .putBoolean("live_tv_adskip_black", next.adSkipBlackDetect)
             .apply()
     }
 

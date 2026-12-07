@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -64,13 +66,12 @@ import pl.iptv.owntv.uinuvio.ds.NuvioButtonKind
 import pl.iptv.owntv.uinuvio.ds.NuvioCardStatus
 import pl.iptv.owntv.uinuvio.ds.NuvioClock
 import pl.iptv.owntv.uinuvio.ds.NuvioColor
-import pl.iptv.owntv.uinuvio.ds.NuvioCollection
+import pl.iptv.owntv.uinuvio.ds.NuvioContentBlock
 import pl.iptv.owntv.uinuvio.ds.NuvioDivider
 import pl.iptv.owntv.uinuvio.ds.NuvioEpgGridHeader
 import pl.iptv.owntv.uinuvio.ds.NuvioFocusStyle
 import pl.iptv.owntv.uinuvio.ds.NuvioGradient
 import pl.iptv.owntv.uinuvio.ds.NuvioGuideSkeleton
-import pl.iptv.owntv.uinuvio.ds.NuvioHeroPreview
 import pl.iptv.owntv.uinuvio.ds.NuvioIcon
 import pl.iptv.owntv.uinuvio.ds.NuvioMedia
 import pl.iptv.owntv.uinuvio.ds.NuvioMediaCard
@@ -908,8 +909,7 @@ fun NuvioLiveTvScreen(
         }
     }
 
-    NuvioScreen {
-        // 1. Gorny pasek nawigacyjny (4 zakladki Niunia — bez osobnej zakladki „Ostatnie”)
+    NuvioScreen(padded = false) {
         val dayLabel = when (dayOffset) {
             0 -> stringResource(R.string.nuvio_day_today)
             -1 -> stringResource(R.string.nuvio_day_yesterday)
@@ -919,222 +919,488 @@ fun NuvioLiveTvScreen(
                 dayFmt.format(c.time)
             }
         }
-        NuvioNavigation(
-            activeTab = NuvioNavTab.TODAY,
-            onSearch = { bridge.stopPreview(); onOpenSearch() },
-            onToday = { dayPickerOpen = !dayPickerOpen },
-            onDiscover = { bridge.stopPreview(); onOpenDiscover() },
-            onSettings = { bridge.stopPreview(); onOpenSettings() },
-            dayLabel = dayLabel,
-            daySelected = dayOffset != 0 || dayPickerOpen,
-            onDayClick = { dayPickerOpen = !dayPickerOpen },
-            todayFocusRequester = dayButtonFocus,
-            modifier = Modifier.onFocusChanged { if (it.hasFocus) gridFocused = false },
-        )
+        val selCh = selectedChannel
+        val showTopPreview = gridFocused && prefs.previewEnabled && selCh != null
 
-        if (loadingChannels && channels.isEmpty()) {
-            NuvioGuideSkeleton()
-        } else {
-
-            if (dayPickerOpen) {
-                val dayOffsets = remember(maxCatchupDays) { ((-maxCatchupDays)..MAX_FUTURE_DAYS).toList().reversed() }
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                    contentPadding = PaddingValues(vertical = NuvioSpacing.Space4),
-                ) {
-                    items(dayOffsets) { off ->
-                        val lbl = when (off) {
-                            0 -> stringResource(R.string.nuvio_day_today)
-                            -1 -> stringResource(R.string.nuvio_day_yesterday)
-                            1 -> stringResource(R.string.nuvio_day_tomorrow)
-                            else -> {
-                                val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, off) }
-                                dayFmt.format(c.time)
-                            }
-                        }
-                        NuvioButton(
-                            label = lbl,
-                            kind = NuvioButtonKind.Chip,
-                            selected = off == dayOffset,
-                            onClick = {
-                                jumpToDay(off)
-                                dayPickerOpen = false
-                            },
-                        )
-                    }
+        Box(Modifier.fillMaxSize()) {
+            // Warstwa 1 (tlo TopEnd): podglad Live 520x288 dp rozlewajacy sie do krawedzi ekranu 1:1 z NiuniaLiveTv
+            if (showTopPreview && selCh != null) {
+                val nowMs = nowMsTick
+                val isUnavailable = (unavailableUntil[selCh.id] ?: 0L) > nowMs
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
+                    NuvioLivePreviewBox(
+                        channel = selCh,
+                        programme = selectedProgramme,
+                        previewEnabled = prefs.previewEnabled,
+                        reducedMotion = prefs.reducedMotion,
+                        activePreviewChannelId = snap.previewChannelId,
+                        isUnavailable = isUnavailable,
+                        bridge = bridge,
+                        modifier = Modifier.size(width = 520.dp, height = 288.dp),
+                        showOverlayChrome = false,
+                    )
                 }
             }
 
-            // 2. Stale pasmo gorne (216 dp -> zero skakania layoutu): podglad Live z podwojnym gradientem albo szyna kafelkow.
-            val selCh = selectedChannel
-            val showTopPreview = gridFocused && prefs.previewEnabled && selCh != null
-            Box(Modifier.fillMaxWidth().height(NuvioSize.TopBandH)) {
-                if (showTopPreview && selCh != null) {
-                    val nowMs = nowMsTick
-                    val pr = selectedProgramme
-                    val isUnavailable = (unavailableUntil[selCh.id] ?: 0L) > nowMs
-                    val isMoviePr = pr != null && NuvioEpgCategories.isMovie(pr.title, pr.category, pr.description)
-                    val (statusText, statusKind) = when {
-                        pr?.isLiveAt(nowMs) == true -> stringResource(R.string.nuvio_status_live) to NuvioTagKind.Live
-                        pr != null && pr.isPastAt(nowMs) && selCh.catchup -> stringResource(R.string.nuvio_status_archive) to NuvioTagKind.Archive
-                        pr != null && !isMoviePr && !pr.episodeLabel.isNullOrBlank() -> pr.episodeLabel to NuvioTagKind.Badge
-                        else -> null to NuvioTagKind.Chip
-                    }
-                    val timeMeta = listOfNotNull(
-                        pr?.let { "${timeFmt.format(Date(it.startMs))}–${timeFmt.format(Date(it.stopMs))}" },
-                        if (!isMoviePr) pr?.episodeLabel else null,
-                        pr?.category ?: selCh.categoryName,
-                    ).joinToString(" · ")
-                    NuvioHeroPreview(
-                        title = pr?.title ?: selCh.displayName,
-                        channelName = selCh.displayName,
-                        channelLogoUrl = selCh.logoUrl,
-                        statusTag = statusText,
-                        statusKind = statusKind,
-                        timeSpan = timeMeta.ifBlank { null },
-                        description = pr?.description?.takeIf { it.isNotBlank() },
-                        previewContent = {
-                            NuvioLivePreviewBox(
-                                channel = selCh,
-                                programme = pr,
-                                previewEnabled = prefs.previewEnabled,
-                                reducedMotion = prefs.reducedMotion,
-                                activePreviewChannelId = snap.previewChannelId,
-                                isUnavailable = isUnavailable,
-                                bridge = bridge,
-                                modifier = Modifier.fillMaxSize(),
-                                showOverlayChrome = false,
-                            )
-                        },
-                    )
-                } else {
-                    val shownRailTiles = when (activeFilterId) {
-                        FILTER_CONTINUE -> continueRailTiles
-                        FILTER_FAV -> favRailTiles
-                        else -> categoryRailTiles
-                    }
-                    val railLoading = when (activeFilterId) {
-                        FILTER_CONTINUE -> loadingContinue
-                        FILTER_FAV -> loadingFav
-                        else -> loadingChannels
-                    }
-                    val railTitle = when (activeFilterId) {
-                        FILTER_CONTINUE -> stringResource(R.string.nuvio_filter_continue)
-                        FILTER_FAV -> stringResource(R.string.nuvio_rail_fav_title)
-                        FILTER_ALL -> stringResource(R.string.nuvio_discover_live)
-                        else -> NuvioEpgCategory.fromFilterId(activeFilterId)?.labelPl
-                            ?: stringResource(R.string.nuvio_discover_live)
-                    }
-                    val railEmptyMsg = when (activeFilterId) {
-                        FILTER_CONTINUE -> stringResource(R.string.nuvio_rail_continue_empty)
-                        FILTER_FAV -> stringResource(R.string.nuvio_rail_fav_empty)
-                        else -> stringResource(R.string.nuvio_rail_no_guide)
-                    }
-                    val showMoreHistoryCard = activeFilterId == FILTER_CONTINUE && !railLoading
-                    val historyMoreLabel = stringResource(R.string.nuvio_more_history)
-                    val historyMoreSub = stringResource(R.string.nuvio_more_history_sub)
-                    Column(
+            // Warstwa 2 (glowna kolumna bez przerw miedzy top-bandem a filtrami/EPG)
+            Column(Modifier.fillMaxSize()) {
+                if (loadingChannels && channels.isEmpty()) {
+                    Box(
                         Modifier
                             .fillMaxSize()
-                            .onFocusChanged { if (it.hasFocus) gridFocused = false },
-                        verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                            .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space20)
+                            .padding(top = 56.dp),
                     ) {
-                        if (shownRailTiles.isEmpty() && !showMoreHistoryCard) {
-                            NuvioText(railTitle, variant = NuvioTextVariant.TitleShelf, lines = 1)
-                            NuvioRowStatus(
-                                message = if (railLoading) stringResource(R.string.nuvio_rail_loading) else railEmptyMsg,
-                                loading = railLoading,
+                        NuvioGuideSkeleton()
+                    }
+                } else {
+                    if (dayPickerOpen) {
+                        val dayOffsets = remember(maxCatchupDays) { ((-maxCatchupDays)..MAX_FUTURE_DAYS).toList().reversed() }
+                        LazyRow(
+                            modifier = Modifier.padding(
+                                start = NuvioSpacing.Space40,
+                                end = NuvioSpacing.Space40,
+                                top = 68.dp,
+                                bottom = NuvioSpacing.Space4,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                        ) {
+                            items(dayOffsets) { off ->
+                                val lbl = when (off) {
+                                    0 -> stringResource(R.string.nuvio_day_today)
+                                    -1 -> stringResource(R.string.nuvio_day_yesterday)
+                                    1 -> stringResource(R.string.nuvio_day_tomorrow)
+                                    else -> {
+                                        val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, off) }
+                                        dayFmt.format(c.time)
+                                    }
+                                }
+                                NuvioButton(
+                                    label = lbl,
+                                    kind = NuvioButtonKind.Chip,
+                                    selected = off == dayOffset,
+                                    onClick = {
+                                        jumpToDay(off)
+                                        dayPickerOpen = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    // Stale pasmo gorne (236 dp — top=74 dp pod nawigacje, zero pustej szczeliny przed chipami)
+                    Box(Modifier.fillMaxWidth().height(236.dp)) {
+                        if (showTopPreview && selCh != null) {
+                            val nowMs = nowMsTick
+                            val pr = selectedProgramme
+                            val isMoviePr = pr != null && NuvioEpgCategories.isMovie(pr.title, pr.category, pr.description)
+                            val (statusText, statusKind) = when {
+                                pr?.isLiveAt(nowMs) == true -> stringResource(R.string.nuvio_status_live) to NuvioTagKind.Live
+                                pr != null && pr.isPastAt(nowMs) && selCh.catchup -> stringResource(R.string.nuvio_status_archive) to NuvioTagKind.Archive
+                                pr != null && !isMoviePr && !pr.episodeLabel.isNullOrBlank() -> pr.episodeLabel to NuvioTagKind.Badge
+                                else -> null to NuvioTagKind.Chip
+                            }
+                            val timeMeta = listOfNotNull(
+                                pr?.let { "${timeFmt.format(Date(it.startMs))}–${timeFmt.format(Date(it.stopMs))}" },
+                                if (!isMoviePr) pr?.episodeLabel else null,
+                                pr?.category ?: selCh.categoryName,
+                            ).joinToString(" · ")
+                            NuvioContentBlock(
+                                title = pr?.title ?: selCh.displayName,
+                                subtitle = selCh.displayName,
+                                metaTag = statusText,
+                                metaTagKind = statusKind,
+                                metaTrailing = timeMeta.ifBlank { null },
+                                description = pr?.description?.takeIf { it.isNotBlank() },
+                                logoUrl = selCh.logoUrl,
+                                modifier = Modifier
+                                    .padding(start = NuvioSpacing.Space40, top = if (dayPickerOpen) NuvioSpacing.Space8 else 74.dp)
+                                    .width(440.dp),
                             )
                         } else {
-                            NuvioCollection(title = railTitle) {
-                                itemsIndexed(shownRailTiles, key = { idx, it -> "${activeFilterId}_${it.key}_$idx" }) { _, tile ->
-                                    val tileReq = remember(tile.key) {
-                                        railRequesters.getOrPut(tile.key) { FocusRequester() }
-                                    }
-                                    val cardStatus = when (tile.mark) {
-                                        NuvioTileMark.LIVE -> NuvioCardStatus.Live
-                                        NuvioTileMark.ARCHIVE, NuvioTileMark.RESUME -> NuvioCardStatus.Archive
-                                        else -> null
-                                    }
-                                    val badgeText = when {
-                                        tile.mark == NuvioTileMark.RESUME && !tile.extra.isNullOrBlank() ->
-                                            stringResource(R.string.nuvio_resume_at, tile.extra)
-                                        else -> tile.extra
-                                    }
-                                    val isBadgeStrong = tile.mark == NuvioTileMark.RESUME ||
-                                        (activeFilterId == FILTER_FAV && tile.mark == NuvioTileMark.ARCHIVE) ||
-                                        tile.extra == newEpBadge ||
-                                        tile.extra == newEditionBadge
-                                    NuvioMediaCard(
-                                        image = tile.resolvedImageUrl ?: tile.programme?.imageUrl,
-                                        title = tile.programme?.title ?: tile.channel.displayName,
-                                        subtitle = tile.channel.displayName,
-                                        width = NuvioSize.LandscapeW,
-                                        height = NuvioSize.LandscapeH,
-                                        status = cardStatus,
-                                        badge = badgeText,
-                                        badgeStrong = isBadgeStrong,
-                                        progress = tile.progress,
-                                        series = tile.series,
-                                        logoUrl = tile.channel.logoUrl,
-                                        channelFallbackLabel = tile.channel.displayName,
-                                        focusRequester = tileReq,
-                                        onClick = {
-                                            bridge.stopPreview()
-                                            val nowClick = System.currentTimeMillis()
-                                            val prog = tile.programme
-                                            stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog?.startMs ?: 0L, fromRail = true)
-                                            when {
-                                                prog == null -> onPlayLive(tile.channel, channels)
-                                                activeFilterId == FILTER_CONTINUE -> {
-                                                    val res = stateStore.resumeFor(tile.channel.id, prog.startMs)
-                                                    val days = if (tile.channel.catchup) catchupDepth.realDaysFor(tile.channel).coerceAtLeast(1) else 0
-                                                    val inCatchup = tile.channel.catchup && prog.startMs >= nowClick - days * 86_400_000L
-                                                    if (res != null && res.positionMs > prog.startMs + 5_000L && inCatchup &&
-                                                        (prog.isPastAt(nowClick) || prog.isLiveAt(nowClick))
-                                                    ) {
-                                                        val off = (res.positionMs - prog.startMs - 5_000L).coerceAtLeast(0L)
-                                                        onPlayArchive(tile.channel, prog, off)
-                                                    } else if (prog.isLiveAt(nowClick)) {
-                                                        onPlayLive(tile.channel, channels)
-                                                    } else if (prog.isPastAt(nowClick) && tile.channel.catchup) {
-                                                        onPlayArchive(tile.channel, prog, 0L)
-                                                    } else {
-                                                        onOpenProgramme(tile.channel, prog)
-                                                    }
-                                                }
-                                                activeFilterId == FILTER_FAV -> {
-                                                    if (tile.mark == NuvioTileMark.LIVE) onPlayLive(tile.channel, channels)
-                                                    else if (tile.mark == NuvioTileMark.ARCHIVE && tile.channel.catchup) onPlayArchive(tile.channel, prog, 0L)
-                                                    else onOpenProgramme(tile.channel, prog)
-                                                }
-                                                else -> onPlayLive(tile.channel, channels)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            val prog = tile.programme
-                                            if (prog != null) {
-                                                bridge.stopPreview()
-                                                stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog.startMs, fromRail = true)
-                                                onOpenProgramme(tile.channel, prog)
-                                            } else {
-                                                optionsChannel = tile.channel
-                                            }
-                                        },
-                                    )
-                                }
-                                if (showMoreHistoryCard) {
-                                    item(key = "more_history_card") {
-                                        NuvioMoreCard(
-                                            label = historyMoreLabel,
-                                            subtitle = historyMoreSub,
-                                            icon = "history",
-                                            onClick = {
-                                                bridge.stopPreview()
-                                                onOpenRecents()
-                                            },
+                            val shownRailTiles = when (activeFilterId) {
+                                FILTER_CONTINUE -> continueRailTiles
+                                FILTER_FAV -> favRailTiles
+                                else -> categoryRailTiles
+                            }
+                            val railLoading = when (activeFilterId) {
+                                FILTER_CONTINUE -> loadingContinue
+                                FILTER_FAV -> loadingFav
+                                else -> loadingChannels
+                            }
+                            val railEmptyMsg = when (activeFilterId) {
+                                FILTER_CONTINUE -> stringResource(R.string.nuvio_rail_continue_empty)
+                                FILTER_FAV -> stringResource(R.string.nuvio_rail_fav_empty)
+                                else -> stringResource(R.string.nuvio_rail_no_guide)
+                            }
+                            val showMoreHistoryCard = activeFilterId == FILTER_CONTINUE && !railLoading
+                            val historyMoreLabel = stringResource(R.string.nuvio_more_history)
+                            val historyMoreSub = stringResource(R.string.nuvio_more_history_sub)
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(top = if (dayPickerOpen) 0.dp else 74.dp)
+                                    .onFocusChanged { if (it.hasFocus) gridFocused = false },
+                            ) {
+                                if (shownRailTiles.isEmpty() && !showMoreHistoryCard) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space12),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        NuvioRowStatus(
+                                            message = if (railLoading) stringResource(R.string.nuvio_rail_loading) else railEmptyMsg,
+                                            loading = railLoading,
                                         )
                                     }
+                                } else {
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(
+                                            start = NuvioSpacing.Space40,
+                                            end = NuvioSpacing.Space40,
+                                            top = 6.dp,
+                                            bottom = NuvioSpacing.Space12,
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        itemsIndexed(shownRailTiles, key = { idx, it -> "${activeFilterId}_${it.key}_$idx" }) { _, tile ->
+                                            val tileReq = remember(tile.key) {
+                                                railRequesters.getOrPut(tile.key) { FocusRequester() }
+                                            }
+                                            val cardStatus = when (tile.mark) {
+                                                NuvioTileMark.LIVE -> NuvioCardStatus.Live
+                                                NuvioTileMark.ARCHIVE, NuvioTileMark.RESUME -> NuvioCardStatus.Archive
+                                                else -> null
+                                            }
+                                            val badgeText = when {
+                                                tile.mark == NuvioTileMark.RESUME && !tile.extra.isNullOrBlank() ->
+                                                    stringResource(R.string.nuvio_resume_at, tile.extra)
+                                                else -> tile.extra
+                                            }
+                                            val isBadgeStrong = tile.mark == NuvioTileMark.RESUME ||
+                                                (activeFilterId == FILTER_FAV && tile.mark == NuvioTileMark.ARCHIVE) ||
+                                                tile.extra == newEpBadge ||
+                                                tile.extra == newEditionBadge
+                                            NuvioMediaCard(
+                                                image = tile.resolvedImageUrl ?: tile.programme?.imageUrl,
+                                                title = tile.programme?.title ?: tile.channel.displayName,
+                                                subtitle = tile.channel.displayName,
+                                                width = NuvioSize.LandscapeW,
+                                                height = NuvioSize.LandscapeH,
+                                                status = cardStatus,
+                                                badge = badgeText,
+                                                badgeStrong = isBadgeStrong,
+                                                progress = tile.progress,
+                                                series = tile.series,
+                                                logoUrl = tile.channel.logoUrl,
+                                                channelFallbackLabel = tile.channel.displayName,
+                                                focusRequester = tileReq,
+                                                onClick = {
+                                                    val nowClick = System.currentTimeMillis()
+                                                    val prog = tile.programme
+                                                    stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog?.startMs ?: 0L, fromRail = true)
+                                                    when {
+                                                        prog == null -> onPlayLive(tile.channel, channels)
+                                                        activeFilterId == FILTER_CONTINUE -> {
+                                                            val res = stateStore.resumeFor(tile.channel.id, prog.startMs)
+                                                            val days = if (tile.channel.catchup) catchupDepth.realDaysFor(tile.channel).coerceAtLeast(1) else 0
+                                                            val inCatchup = tile.channel.catchup && prog.startMs >= nowClick - days * 86_400_000L
+                                                            if (res != null && res.positionMs > prog.startMs + 5_000L && inCatchup &&
+                                                                (prog.isPastAt(nowClick) || prog.isLiveAt(nowClick))
+                                                            ) {
+                                                                val off = (res.positionMs - prog.startMs - 5_000L).coerceAtLeast(0L)
+                                                                onPlayArchive(tile.channel, prog, off)
+                                                            } else if (prog.isLiveAt(nowClick)) {
+                                                                onPlayLive(tile.channel, channels)
+                                                            } else if (prog.isPastAt(nowClick) && tile.channel.catchup) {
+                                                                bridge.stopPreview()
+                                                                onPlayArchive(tile.channel, prog, 0L)
+                                                            } else {
+                                                                bridge.stopPreview()
+                                                                onOpenProgramme(tile.channel, prog)
+                                                            }
+                                                        }
+                                                        activeFilterId == FILTER_FAV -> {
+                                                            if (tile.mark == NuvioTileMark.LIVE) onPlayLive(tile.channel, channels)
+                                                            else if (tile.mark == NuvioTileMark.ARCHIVE && tile.channel.catchup) {
+                                                                bridge.stopPreview()
+                                                                onPlayArchive(tile.channel, prog, 0L)
+                                                            } else {
+                                                                bridge.stopPreview()
+                                                                onOpenProgramme(tile.channel, prog)
+                                                            }
+                                                        }
+                                                        else -> onPlayLive(tile.channel, channels)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    val prog = tile.programme
+                                                    if (prog != null) {
+                                                        bridge.stopPreview()
+                                                        stateStore.saveReturnFocus("GUIDE", tile.channel.id, prog.startMs, fromRail = true)
+                                                        onOpenProgramme(tile.channel, prog)
+                                                    } else {
+                                                        optionsChannel = tile.channel
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        if (showMoreHistoryCard) {
+                                            item(key = "more_history_card") {
+                                                NuvioMoreCard(
+                                                    label = historyMoreLabel,
+                                                    subtitle = historyMoreSub,
+                                                    icon = "history",
+                                                    onClick = {
+                                                        bridge.stopPreview()
+                                                        onOpenRecents()
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Pasek filtrow: bezposrednio pod kaflami (height = 56 dp 1:1 z NiuniaLiveTv)
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .onFocusChanged { if (it.hasFocus) gridFocused = false },
+                        contentPadding = PaddingValues(start = NuvioSpacing.Space40, end = 120.dp),
+                        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        item {
+                            NuvioButton(
+                                label = stringResource(R.string.nuvio_filter_continue),
+                                kind = NuvioButtonKind.Chip,
+                                selected = activeFilterId == FILTER_CONTINUE,
+                                focusRequester = continueTabFocus,
+                                onClick = { pendingFilterId = FILTER_CONTINUE; activeFilterId = FILTER_CONTINUE },
+                                onLongClick = {
+                                    bridge.stopPreview()
+                                    onOpenRecents()
+                                },
+                                onFocus = { if (it) pendingFilterId = FILTER_CONTINUE },
+                            )
+                        }
+                        item {
+                            NuvioButton(
+                                label = stringResource(R.string.nuvio_filter_fav),
+                                kind = NuvioButtonKind.Chip,
+                                selected = activeFilterId == FILTER_FAV,
+                                badgeCount = favNewCount,
+                                focusRequester = favTabFocus,
+                                onClick = { pendingFilterId = FILTER_FAV; activeFilterId = FILTER_FAV },
+                                onFocus = { if (it) pendingFilterId = FILTER_FAV },
+                            )
+                        }
+                        item {
+                            NuvioButton(
+                                label = stringResource(R.string.nuvio_filter_all),
+                                kind = NuvioButtonKind.Chip,
+                                selected = activeFilterId == FILTER_ALL,
+                                onClick = { pendingFilterId = FILTER_ALL; activeFilterId = FILTER_ALL },
+                                onFocus = { if (it) pendingFilterId = FILTER_ALL },
+                            )
+                        }
+                        if (epgCategories.isNotEmpty()) {
+                            item {
+                                NuvioDivider(
+                                    Modifier
+                                        .height(20.dp)
+                                        .width(NuvioSize.Stroke1),
+                                )
+                            }
+                        }
+                        items(epgCategories, key = { it.id }) { cat ->
+                            NuvioButton(
+                                label = cat.labelPl,
+                                kind = NuvioButtonKind.Chip,
+                                selected = activeFilterId == cat.filterId,
+                                onClick = { pendingFilterId = cat.filterId; activeFilterId = cat.filterId },
+                                onFocus = { if (it) pendingFilterId = cat.filterId },
+                            )
+                        }
+                        item {
+                            val countrySelected = !prefs.preferredCountry.equals("ALL", ignoreCase = true)
+                            val cLabel = if (countrySelected) {
+                                val canon = NuvioCountryDetector.canonicalCode(prefs.preferredCountry)
+                                val plName = Locale("", canon).getDisplayCountry(Locale("pl"))
+                                    .takeIf { it.isNotBlank() && !it.equals(canon, true) } ?: canon
+                                val cnt = countryCounts[canon]
+                                if (cnt != null && cnt > 0) "$plName ($cnt)" else plName
+                            } else {
+                                stringResource(R.string.nuvio_filter_country)
+                            }
+                            NuvioButton(
+                                label = cLabel,
+                                icon = "globe",
+                                kind = NuvioButtonKind.Chip,
+                                selected = countrySelected || countryOpen,
+                                focusRequester = countryButtonFocus,
+                                onClick = { countryOpen = true },
+                            )
+                        }
+                    }
+
+                    // Os czasu + siatka EPG bezposrednio pod paskiem filtrow
+                    if (!loadingChannels && channels.isEmpty()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space20),
+                            verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+                        ) {
+                            NuvioRowStatus(message = stringResource(R.string.nuvio_channels_empty))
+                            NuvioButton(label = stringResource(R.string.nuvio_add_source), icon = "plus", onClick = onOpenSources)
+                        }
+                    } else {
+                        val nowMs = nowMsTick
+                        val watchByKey = remember(watchRecords) { watchRecords.associateBy { it.key } }
+                        val minArchiveMs = nowMs - maxCatchupDays * 86_400_000L
+                        val maxFutureMs = nowMs + MAX_FUTURE_DAYS * 86_400_000L
+                        val fadeLeftBrush = remember(p.bg) { NuvioGradient.epgFadeLeft(p.bg) }
+                        val fadeRightBrush = remember(p.bg) { NuvioGradient.epgFadeRight(p.bg) }
+
+                        NuvioEpgGridHeader(
+                            winStartMs = winStartMs,
+                            spanMinutes = EPG_WINDOW_MINUTES,
+                            stepMinutes = EPG_STEP_MINUTES,
+                            nowMs = nowMs,
+                            timeFmt = timeFmt,
+                            dayFmt = dayFmt,
+                            snapHalfHour = ::snapHalfHour,
+                            modifier = Modifier.padding(horizontal = NuvioSpacing.Space40),
+                        )
+
+                        LazyColumn(
+                            state = gridListState,
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                            contentPadding = PaddingValues(
+                                start = NuvioSpacing.Space40,
+                                end = NuvioSpacing.Space40,
+                                top = NuvioSpacing.Space4,
+                                bottom = 56.dp,
+                            ),
+                        ) {
+                            itemsIndexed(channels, key = { _, ch -> ch.id }) { rowIndex, ch ->
+                                val rowProgs = rowGuides[ch.id].orEmpty()
+                                val isActiveRow = selectedChannel?.id == ch.id
+                                val unavail = (unavailableUntil[ch.id] ?: 0L) > nowMs
+                                val guideFr = remember(ch.id) {
+                                    rowGuideRequesters.getOrPut(ch.id) { FocusRequester() }
+                                }
+                                val cellFr = remember(ch.id) {
+                                    channelCellRequesters.getOrPut(ch.id) { FocusRequester() }
+                                }
+
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(NuvioSize.EpgRowH)
+                                        .onPreviewKeyEvent { ev ->
+                                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                            when (ev.key) {
+                                                Key.ChannelUp, Key.PageUp -> {
+                                                    moveChannelFocus(rowIndex, -6)
+                                                    true
+                                                }
+                                                Key.ChannelDown, Key.PageDown -> {
+                                                    moveChannelFocus(rowIndex, 6)
+                                                    true
+                                                }
+                                                else -> false
+                                            }
+                                        },
+                                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    EpgChannelCell(
+                                        channel = ch,
+                                        unavailable = unavail,
+                                        focusRequester = if (rowIndex == 0) initialChannelFocus else cellFr,
+                                        onFocus = {
+                                            gridFocused = true
+                                            selectedChannel = ch
+                                            selectedProgramme = rowProgs.firstOrNull { focusTimeMs in it.startMs until it.stopMs }
+                                                ?: rowProgs.firstOrNull { it.isLiveAt(nowMs) }
+                                                ?: rowProgs.firstOrNull()
+                                        },
+                                        onClick = {
+                                            stateStore.saveReturnFocus("GUIDE", ch.id, selectedProgramme?.startMs ?: nowMs)
+                                            onPlayLive(ch, channels)
+                                        },
+                                        onLongClick = { optionsChannel = ch },
+                                    )
+
+                                    EpgGuideRow(
+                                        channel = ch,
+                                        programmes = rowProgs,
+                                        winStartMs = winStartMs,
+                                        windowEndMs = windowEndMs,
+                                        nowMs = nowMs,
+                                        focusTimeMs = focusTimeMs,
+                                        selectedStartMs = if (isActiveRow) selStartMs else null,
+                                        isActiveRow = isActiveRow,
+                                        timeFmt = timeFmt,
+                                        reminders = reminders,
+                                        watchRecords = watchByKey,
+                                        fadeLeftBrush = fadeLeftBrush,
+                                        fadeRightBrush = fadeRightBrush,
+                                        focusRequester = guideFr,
+                                        minTimeMs = if (ch.catchup) minArchiveMs else (nowMs - 6 * 3_600_000L),
+                                        maxTimeMs = maxFutureMs,
+                                        onFocused = { picked ->
+                                            gridFocused = true
+                                            selectedChannel = ch
+                                            selectedProgramme = picked
+                                            if (picked != null) {
+                                                selStartMs = picked.startMs
+                                                focusTimeMs = ((picked.startMs + picked.stopMs) / 2L).coerceIn(winStartMs, windowEndMs)
+                                            }
+                                        },
+                                        onStepTime = { nextProg, nextFocusMs, nextWinStartMs ->
+                                            selectedChannel = ch
+                                            selectedProgramme = nextProg
+                                            selStartMs = nextProg?.startMs
+                                            focusTimeMs = nextFocusMs
+                                            winStartMs = nextWinStartMs
+                                        },
+                                        onClick = { prog ->
+                                            stateStore.saveReturnFocus("GUIDE", ch.id, prog?.startMs ?: nowMs)
+                                            when {
+                                                prog == null -> onPlayLive(ch, channels)
+                                                prog.isLiveAt(nowMs) -> onPlayLive(ch, channels)
+                                                prog.isPastAt(nowMs) && ch.catchup -> {
+                                                    bridge.stopPreview()
+                                                    onPlayArchive(ch, prog, 0L)
+                                                }
+                                                else -> {
+                                                    bridge.stopPreview()
+                                                    onOpenProgramme(ch, prog)
+                                                }
+                                            }
+                                        },
+                                        onLongClick = { prog ->
+                                            if (prog != null) {
+                                                bridge.stopPreview()
+                                                stateStore.saveReturnFocus("GUIDE", ch.id, prog.startMs)
+                                                onOpenProgramme(ch, prog)
+                                            } else {
+                                                optionsChannel = ch
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
                             }
                         }
@@ -1142,230 +1408,49 @@ fun NuvioLiveTvScreen(
                 }
             }
 
-            // Pasek filtrow: Ostatnie (dlugie OK -> Historia), Ulubione, Wszystkie, kategorie z EPG (bez Filtrów grup!), Kraj
-            LazyRow(
-                modifier = Modifier.onFocusChanged { if (it.hasFocus) gridFocused = false },
-                horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(top = NuvioSpacing.Space4),
+            // Warstwa 3: plywajacy pasek nawigacji u gory nad podgladem wideo (1:1 z NiuniaLiveTv)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space16),
             ) {
-                item {
-                    NuvioButton(
-                        label = stringResource(R.string.nuvio_filter_continue),
-                        kind = NuvioButtonKind.Chip,
-                        selected = activeFilterId == FILTER_CONTINUE,
-                        focusRequester = continueTabFocus,
-                        onClick = { pendingFilterId = FILTER_CONTINUE; activeFilterId = FILTER_CONTINUE },
-                        onLongClick = {
-                            bridge.stopPreview()
-                            onOpenRecents()
-                        },
-                        onFocus = { if (it) pendingFilterId = FILTER_CONTINUE },
-                    )
-                }
-                item {
-                    NuvioButton(
-                        label = stringResource(R.string.nuvio_filter_fav),
-                        kind = NuvioButtonKind.Chip,
-                        selected = activeFilterId == FILTER_FAV,
-                        badgeCount = favNewCount,
-                        focusRequester = favTabFocus,
-                        onClick = { pendingFilterId = FILTER_FAV; activeFilterId = FILTER_FAV },
-                        onFocus = { if (it) pendingFilterId = FILTER_FAV },
-                    )
-                }
-                item {
-                    NuvioButton(
-                        label = stringResource(R.string.nuvio_filter_all),
-                        kind = NuvioButtonKind.Chip,
-                        selected = activeFilterId == FILTER_ALL,
-                        onClick = { pendingFilterId = FILTER_ALL; activeFilterId = FILTER_ALL },
-                        onFocus = { if (it) pendingFilterId = FILTER_ALL },
-                    )
-                }
-                if (epgCategories.isNotEmpty()) {
-                    item {
-                        NuvioDivider(
-                            Modifier
-                                .height(20.dp)
-                                .width(NuvioSize.Stroke1),
-                        )
-                    }
-                }
-                items(epgCategories, key = { it.id }) { cat ->
-                    NuvioButton(
-                        label = cat.labelPl,
-                        kind = NuvioButtonKind.Chip,
-                        selected = activeFilterId == cat.filterId,
-                        onClick = { pendingFilterId = cat.filterId; activeFilterId = cat.filterId },
-                        onFocus = { if (it) pendingFilterId = cat.filterId },
-                    )
-                }
-                item {
-                    val countrySelected = !prefs.preferredCountry.equals("ALL", ignoreCase = true)
-                    val cLabel = if (countrySelected) {
-                        val canon = NuvioCountryDetector.canonicalCode(prefs.preferredCountry)
-                        val plName = Locale("", canon).getDisplayCountry(Locale("pl"))
-                            .takeIf { it.isNotBlank() && !it.equals(canon, true) } ?: canon
-                        val cnt = countryCounts[canon]
-                        if (cnt != null && cnt > 0) "$plName ($cnt)" else plName
-                    } else {
-                        stringResource(R.string.nuvio_filter_country)
-                    }
-                    NuvioButton(
-                        label = cLabel,
-                        icon = "globe",
-                        kind = NuvioButtonKind.Chip,
-                        selected = countrySelected || countryOpen,
-                        focusRequester = countryButtonFocus,
-                        onClick = { countryOpen = true },
-                    )
-                }
+                NuvioNavigation(
+                    activeTab = NuvioNavTab.TODAY,
+                    onSearch = { bridge.stopPreview(); onOpenSearch() },
+                    onToday = { dayPickerOpen = !dayPickerOpen },
+                    onDiscover = { bridge.stopPreview(); onOpenDiscover() },
+                    onSettings = { bridge.stopPreview(); onOpenSettings() },
+                    dayLabel = dayLabel,
+                    daySelected = dayOffset != 0 || dayPickerOpen,
+                    onDayClick = { dayPickerOpen = !dayPickerOpen },
+                    todayFocusRequester = dayButtonFocus,
+                    modifier = Modifier.onFocusChanged { if (it.hasFocus) gridFocused = false },
+                )
             }
 
-            // 3. Os czasu (EpgRuler) + Siatka EPG przewijana w poziomie (od archiwum do +3 dni)
-            if (!loadingChannels && channels.isEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = NuvioSpacing.Space20),
-                    verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+            // Warstwa 4: dolny pasek z biezacym programem wybranego kanalu, gdy top-preview jest ukryty
+            if (!showTopPreview && selCh != null) {
+                val pr = selectedProgramme
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomStart)
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 1f to p.bg))
+                        .padding(horizontal = NuvioSpacing.Space40, vertical = NuvioSpacing.Space12),
+                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    NuvioRowStatus(message = stringResource(R.string.nuvio_channels_empty))
-                    NuvioButton(label = stringResource(R.string.nuvio_add_source), icon = "plus", onClick = onOpenSources)
-                }
-            } else {
-                val nowMs = nowMsTick
-                val watchByKey = remember(watchRecords) { watchRecords.associateBy { it.key } }
-                val minArchiveMs = nowMs - maxCatchupDays * 86_400_000L
-                val maxFutureMs = nowMs + MAX_FUTURE_DAYS * 86_400_000L
-                val fadeLeftBrush = remember(p.bg) { NuvioGradient.epgFadeLeft(p.bg) }
-                val fadeRightBrush = remember(p.bg) { NuvioGradient.epgFadeRight(p.bg) }
-
-                NuvioEpgGridHeader(
-                    winStartMs = winStartMs,
-                    spanMinutes = EPG_WINDOW_MINUTES,
-                    stepMinutes = EPG_STEP_MINUTES,
-                    nowMs = nowMs,
-                    timeFmt = timeFmt,
-                    dayFmt = dayFmt,
-                    snapHalfHour = ::snapHalfHour,
-                )
-
-                LazyColumn(
-                    state = gridListState,
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                    contentPadding = PaddingValues(bottom = NuvioSpacing.Space16),
-                ) {
-                    itemsIndexed(channels, key = { _, ch -> ch.id }) { rowIndex, ch ->
-                        val rowProgs = rowGuides[ch.id].orEmpty()
-                        val isActiveRow = selectedChannel?.id == ch.id
-                        val unavail = (unavailableUntil[ch.id] ?: 0L) > nowMs
-                        val guideFr = remember(ch.id) {
-                            rowGuideRequesters.getOrPut(ch.id) { FocusRequester() }
-                        }
-                        val cellFr = remember(ch.id) {
-                            channelCellRequesters.getOrPut(ch.id) { FocusRequester() }
-                        }
-
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(NuvioSize.EpgRowH)
-                                .onPreviewKeyEvent { ev ->
-                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                    when (ev.key) {
-                                        Key.ChannelUp, Key.PageUp -> {
-                                            moveChannelFocus(rowIndex, -6)
-                                            true
-                                        }
-                                        Key.ChannelDown, Key.PageDown -> {
-                                            moveChannelFocus(rowIndex, 6)
-                                            true
-                                        }
-                                        else -> false
-                                    }
-                                },
-                            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            EpgChannelCell(
-                                channel = ch,
-                                unavailable = unavail,
-                                focusRequester = if (rowIndex == 0) initialChannelFocus else cellFr,
-                                onFocus = {
-                                    gridFocused = true
-                                    selectedChannel = ch
-                                    selectedProgramme = rowProgs.firstOrNull { focusTimeMs in it.startMs until it.stopMs }
-                                        ?: rowProgs.firstOrNull { it.isLiveAt(nowMs) }
-                                        ?: rowProgs.firstOrNull()
-                                },
-                                onClick = {
-                                    stateStore.saveReturnFocus("GUIDE", ch.id, selectedProgramme?.startMs ?: nowMs)
-                                    onPlayLive(ch, channels)
-                                },
-                                onLongClick = { optionsChannel = ch },
-                            )
-
-                            EpgGuideRow(
-                                channel = ch,
-                                programmes = rowProgs,
-                                winStartMs = winStartMs,
-                                windowEndMs = windowEndMs,
-                                nowMs = nowMs,
-                                focusTimeMs = focusTimeMs,
-                                selectedStartMs = if (isActiveRow) selStartMs else null,
-                                isActiveRow = isActiveRow,
-                                timeFmt = timeFmt,
-                                reminders = reminders,
-                                watchRecords = watchByKey,
-                                fadeLeftBrush = fadeLeftBrush,
-                                fadeRightBrush = fadeRightBrush,
-                                focusRequester = guideFr,
-                                minTimeMs = if (ch.catchup) minArchiveMs else (nowMs - 6 * 3_600_000L),
-                                maxTimeMs = maxFutureMs,
-                                onFocused = { picked ->
-                                    gridFocused = true
-                                    selectedChannel = ch
-                                    selectedProgramme = picked
-                                    if (picked != null) {
-                                        selStartMs = picked.startMs
-                                        focusTimeMs = ((picked.startMs + picked.stopMs) / 2L).coerceIn(winStartMs, windowEndMs)
-                                    }
-                                },
-                                onStepTime = { nextProg, nextFocusMs, nextWinStartMs ->
-                                    selectedChannel = ch
-                                    selectedProgramme = nextProg
-                                    selStartMs = nextProg?.startMs
-                                    focusTimeMs = nextFocusMs
-                                    winStartMs = nextWinStartMs
-                                },
-                                onClick = { prog ->
-                                    stateStore.saveReturnFocus("GUIDE", ch.id, prog?.startMs ?: nowMs)
-                                    when {
-                                        prog == null -> onPlayLive(ch, channels)
-                                        prog.isLiveAt(nowMs) -> onPlayLive(ch, channels)
-                                        prog.isPastAt(nowMs) && ch.catchup -> {
-                                            bridge.stopPreview()
-                                            onPlayArchive(ch, prog, 0L)
-                                        }
-                                        else -> {
-                                            bridge.stopPreview()
-                                            onOpenProgramme(ch, prog)
-                                        }
-                                    }
-                                },
-                                onLongClick = { prog ->
-                                    if (prog != null) {
-                                        bridge.stopPreview()
-                                        stateStore.saveReturnFocus("GUIDE", ch.id, prog.startMs)
-                                        onOpenProgramme(ch, prog)
-                                    } else {
-                                        optionsChannel = ch
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                    NuvioText(selCh.displayName, variant = NuvioTextVariant.Label, tone = NuvioTone.Secondary, lines = 1)
+                    if (pr != null) {
+                        NuvioText("·", variant = NuvioTextVariant.LabelSmall, tone = NuvioTone.Tertiary)
+                        NuvioText(pr.title, variant = NuvioTextVariant.Body, lines = 1, modifier = Modifier.weight(1f, fill = false))
+                        NuvioText(
+                            "${timeFmt.format(Date(pr.startMs))}–${timeFmt.format(Date(pr.stopMs))}",
+                            variant = NuvioTextVariant.CaptionRegular,
+                            tone = NuvioTone.Tertiary,
+                            lines = 1,
+                        )
                     }
                 }
             }
@@ -1420,68 +1505,6 @@ fun NuvioLiveTvScreen(
     }
 }
 
-@Composable
-private fun EpgRuler(
-    winStartMs: Long,
-    spanMinutes: Long,
-    nowMs: Long,
-    timeFmt: SimpleDateFormat,
-    dayFmt: SimpleDateFormat,
-) {
-    val p = NuvioColor
-    val totalMs = spanMinutes * 60_000L
-    val isDifferentDay = abs(winStartMs - nowMs) > 6 * 3_600_000L
-    Row(
-        Modifier.fillMaxWidth().height(22.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(NuvioSize.EpgChannelCol), contentAlignment = Alignment.CenterStart) {
-            NuvioText(
-                text = if (isDifferentDay) dayFmt.format(Date(winStartMs)) else stringResource(R.string.nuvio_epg_now),
-                variant = NuvioTextVariant.CaptionRegular,
-                tone = if (isDifferentDay) NuvioTone.Archive else NuvioTone.Secondary,
-                lines = 1,
-                modifier = Modifier.padding(start = NuvioSpacing.Space8),
-            )
-        }
-        Spacer(Modifier.width(NuvioSpacing.Space8))
-        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-            val dpPerMs = maxWidth.value / totalMs.toFloat()
-            val ticks = remember(winStartMs, spanMinutes) {
-                val firstTick = snapHalfHour(winStartMs)
-                val out = ArrayList<Long>(6)
-                var t = firstTick
-                val end = winStartMs + totalMs
-                while (t < end - 10 * 60_000L) {
-                    if (t >= winStartMs - 60_000L) out.add(t)
-                    t += EPG_STEP_MINUTES * 60_000L
-                }
-                out
-            }
-            for (tick in ticks) {
-                val offsetDp = ((tick - winStartMs).coerceAtLeast(0L) * dpPerMs).dp
-                NuvioText(
-                    text = timeFmt.format(Date(tick)),
-                    variant = NuvioTextVariant.CaptionRegular,
-                    tone = NuvioTone.Secondary,
-                    lines = 1,
-                    modifier = Modifier.offset(x = offsetDp),
-                )
-            }
-            if (nowMs in winStartMs..(winStartMs + totalMs)) {
-                val nowDp = ((nowMs - winStartMs) * dpPerMs).dp
-                Box(
-                    Modifier
-                        .offset(x = nowDp)
-                        .width(NuvioSize.Stroke2)
-                        .height(10.dp)
-                        .align(Alignment.BottomStart)
-                        .background(p.live),
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun EpgGuideRow(

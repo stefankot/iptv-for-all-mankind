@@ -274,4 +274,32 @@
     <string name="nuvio_epg_preset_pl">Dodaj / odśwież EPG.OVH Polska (pl.gz)</string>
     <string name="nuvio_free_status_ok">Dodano źródło: %1$s</string>
     <string name="nuvio_free_status_fail">Nie udało się pobrać źródła: %1$s</string>
+    <string name="nuvio_preview_live_tag">Na żywo · %1$s</string>
+    <string name="nuvio_preview_archive_tag">Archiwum · %1$s</string>
+    <string name="nuvio_player_audio_subs_title">Audio i napisy</string>
+    <string name="nuvio_player_section_audio">Audio</string>
+    <string name="nuvio_player_section_subs">Napisy</string>
+    <string name="nuvio_player_section_options">Opcje</string>
+    <string name="nuvio_player_audio_empty">Brak dodatkowych ścieżek dźwiękowych</string>
+    <string name="nuvio_player_subs_empty">Brak napisów dla tego strumienia</string>
+    <string name="nuvio_player_group_other_ch">Ta sama kategoria · na innych kanałach</string>
+    <string name="nuvio_player_next_channel">Następny kanał</string>
+    <string name="nuvio_player_channel_list">Lista kanałów</string>
+    <string name="nuvio_player_channel_not_responding">%1$s nie odpowiada</string>
+    <string name="nuvio_player_skip_24h_note">Ten kanał zostanie pominięty przy przełączaniu przez 24 godziny</string>
+
+    <string name="live_tv_adskip_skip">Pomiń reklamy →</string>
+    <string name="live_tv_adskip_from_start">Od początku programu ←</string>
+    <string name="live_tv_adskip_skipped">Pominięto reklamy</string>
+    <string name="live_tv_adskip_undo">Cofnij</string>
+    <string name="live_tv_adskip_offset_after">Start programu za %1$d s</string>
+    <string name="live_tv_adskip_offset_before">Początek %1$d s przed EPG</string>
+    <string name="live_tv_adskip_breaks_badge">Reklamy: %1$d</string>
+    <string name="nuvio_settings_adskip_enabled">Pomijanie reklam w archiwum (AdSkip v2.1)</string>
+    <string name="nuvio_settings_adskip_enabled_sub">Wykrywa koniec reklam na początku programu (tryb przycisku)</string>
+    <string name="nuvio_settings_adskip_auto">Przewijaj automatycznie, gdy wynik pewny (HIGH)</string>
+    <string name="nuvio_settings_adskip_auto_sub">Niska pewność (LOW) zawsze pokazuje przycisk · zawsze Cofnij</string>
+    <string name="nuvio_settings_adskip_black">Analiza czarnych klatek na granicy</string>
+    <string name="nuvio_settings_adskip_black_sub">Pełny wariant (Etap A) · wyłącz na wolniejszych boksach</string>
+    <string name="nuvio_settings_adskip_parallel">Równoległe pobieranie AdSkip: %1$d</string>
 </resources>

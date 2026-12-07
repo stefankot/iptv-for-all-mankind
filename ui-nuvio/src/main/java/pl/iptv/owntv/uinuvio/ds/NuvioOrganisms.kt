@@ -31,7 +31,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -567,8 +569,23 @@ fun NuvioEpgGridHeader(
                     modifier = Modifier.offset(x = offsetDp),
                 )
             }
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(NuvioSize.Stroke1)
+                    .background(p.line),
+            )
             if (nowMs in winStartMs..(winStartMs + totalMs)) {
                 val nowDp = ((nowMs - winStartMs) * dpPerMs).dp
+                Box(
+                    Modifier
+                        .offset(x = nowDp - 3.dp)
+                        .size(6.dp)
+                        .align(Alignment.BottomStart)
+                        .clip(CircleShape)
+                        .background(p.live),
+                )
                 Box(
                     Modifier
                         .offset(x = nowDp)
@@ -585,9 +602,89 @@ fun NuvioEpgGridHeader(
 enum class NuvioPlayerMode { LIVE, DELAY, ARCHIVE, LEANBACK }
 
 /**
- * Organizm `NPlayerControls` 1:1 z Niunia (`PlayerLive.dc.html`, `PlayerLiveArchive.dc.html`,
- * `PlayerSeries.dc.html`, `PlayerLeanback.dc.html`):
- * przyciski sterowania ZAWSZE NAD paskiem postępu [NuvioSeekBar].
+ * Pionowy przełącznik kanałów po lewej stronie `.n-pc--switch` 1:1 z `NiuniaLivePlayer.kt`:
+ * `▲ (26dp)` + `logo / nazwa (56dp)` + `▼ (26dp)`, `width = 110.dp`.
+ * `Góra`/`Dół` natychmiast przełącza kanał, `OK` otwiera szybką listę kanałów.
+ */
+@Composable
+fun NuvioChannelSwitch(
+    channelName: String,
+    channelLogoUrl: String?,
+    onPrevChannel: () -> Unit,
+    onNextChannel: () -> Unit,
+    onOpenMiniGuide: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+) {
+    val p = NuvioColor
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(NuvioRadius.Radius16)
+    val bg = if (focused) p.fill24 else Color.Transparent
+    val stroke = if (focused) p.lineStrong else p.line
+    val iconColor = if (focused) p.white else p.text70
+
+    Column(
+        modifier
+            .width(110.dp)
+            .clip(shape)
+            .background(bg)
+            .border(NuvioSize.Stroke1, stroke, shape)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown) {
+                    when (ev.key) {
+                        Key.DirectionUp -> {
+                            onPrevChannel()
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.DirectionDown -> {
+                            onNextChannel()
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> Unit
+                    }
+                }
+                false
+            }
+            .nuvioOk(focusRequester = focusRequester, onFocus = { focused = it }) { onOpenMiniGuide() }
+            .padding(horizontal = NuvioSpacing.Space8, vertical = NuvioSpacing.Space4),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
+            NuvioIcon("chevron-up", tint = iconColor, size = NuvioSize.Icon20)
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!channelLogoUrl.isNullOrBlank()) {
+                NuvioMedia(
+                    src = channelLogoUrl,
+                    alt = channelName,
+                    modifier = Modifier.size(width = 88.dp, height = 44.dp),
+                    contentScale = ContentScale.Fit,
+                )
+            } else {
+                NuvioText(
+                    text = channelName,
+                    variant = NuvioTextVariant.LabelSmall,
+                    tone = NuvioTone.Primary,
+                    lines = 2,
+                )
+            }
+        }
+        Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
+            NuvioIcon("chevron-down", tint = iconColor, size = NuvioSize.Icon20)
+        }
+    }
+}
+
+/**
+ * Organizm `NPlayerControls` 1:1 z Niunia (`NiuniaLivePlayer.kt`, `PlayerLive.dc.html`,
+ * `PlayerLiveDelay.dc.html`, `PlayerLiveArchive.dc.html`, `PlayerLeanback.dc.html`):
+ * układ `.n-pc` / `.n-pc--switch` — opcjonalny [NuvioChannelSwitch] po lewej (wyłącznie w LIVE/DELAY),
+ * po prawej informacja programu + pasek przycisków akcji nad pełnoszerokościowym [NuvioSeekBar].
  */
 @Composable
 fun NuvioPlayerControls(
@@ -602,64 +699,99 @@ fun NuvioPlayerControls(
     startTimeText: String,
     endTimeText: String,
     bufferFraction: Float? = null,
-    headerContent: @Composable ColumnScope.() -> Unit,
-    buttonsRow: @Composable ColumnScope.() -> Unit,
+    seekMarkers: List<NuvioSeekMarker> = emptyList(),
+    switchContent: (@Composable () -> Unit)? = null,
+    infoContent: @Composable ColumnScope.() -> Unit,
+    actionsContent: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
     belowSeekContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
-    val p = NuvioColor
+    val showSwitch = switchContent != null && (mode == NuvioPlayerMode.LIVE || mode == NuvioPlayerMode.DELAY)
     Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(if (mode == NuvioPlayerMode.LEANBACK) NuvioSpacing.Space8 else NuvioSpacing.Space12),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(if (mode == NuvioPlayerMode.LEANBACK) NuvioSpacing.Space8 else NuvioSpacing.Space16),
     ) {
-        headerContent()
-        buttonsRow()
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            NuvioText(
-                text = startTimeText,
-                variant = NuvioTextVariant.Caption,
-                lines = 1,
-            )
-            Box(
-                Modifier
-                    .weight(1f)
-                    .focusRequester(seekFocusRequester)
-                    .onFocusChanged { onSeekFocusChange(it.isFocused) }
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown) {
-                            when (ev.key) {
-                                Key.DirectionLeft -> {
-                                    onSeekStep(-1)
-                                    return@onPreviewKeyEvent true
-                                }
-                                Key.DirectionRight -> {
-                                    onSeekStep(1)
-                                    return@onPreviewKeyEvent true
-                                }
-                                else -> Unit
-                            }
-                        }
-                        false
-                    }
-                    .nuvioOk(onFocus = onSeekFocusChange) { onSeekOk() },
-            ) {
-                NuvioSeekBar(
-                    fraction = seekFraction,
-                    color = seekColor,
-                    focused = seekFocused,
-                    bufferFraction = bufferFraction,
-                )
+            if (showSwitch) {
+                switchContent!!.invoke()
             }
-            NuvioText(
-                text = endTimeText,
-                variant = NuvioTextVariant.Caption,
-                tone = if (mode == NuvioPlayerMode.LIVE) NuvioTone.Live else NuvioTone.Primary,
-                lines = 1,
-            )
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space16),
+                ) {
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(NuvioSpacing.Space4),
+                        content = infoContent,
+                    )
+                    Row(
+                        Modifier.widthIn(max = 520.dp),
+                        horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space8),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = actionsContent,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(NuvioSpacing.Space12),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NuvioText(
+                        text = startTimeText,
+                        variant = NuvioTextVariant.Caption,
+                        tone = NuvioTone.Secondary,
+                        lines = 1,
+                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .focusRequester(seekFocusRequester)
+                            .onFocusChanged { onSeekFocusChange(it.isFocused) }
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    when (ev.key) {
+                                        Key.DirectionLeft -> {
+                                            onSeekStep(-1)
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.DirectionRight -> {
+                                            onSeekStep(1)
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                                false
+                            }
+                            .nuvioOk(onFocus = onSeekFocusChange) { onSeekOk() },
+                    ) {
+                        NuvioSeekBar(
+                            fraction = seekFraction,
+                            color = seekColor,
+                            focused = seekFocused,
+                            bufferFraction = bufferFraction,
+                            markers = seekMarkers,
+                        )
+                    }
+                    NuvioText(
+                        text = endTimeText,
+                        variant = NuvioTextVariant.Caption,
+                        tone = if (mode == NuvioPlayerMode.LIVE) NuvioTone.Live else NuvioTone.Primary,
+                        lines = 1,
+                    )
+                }
+            }
         }
         if (belowSeekContent != null) {
             belowSeekContent()

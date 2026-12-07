@@ -275,6 +275,53 @@ fun NuvioSettingsScreen(
             }
             item {
                 NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_adskip_enabled),
+                    supporting = stringResource(R.string.nuvio_settings_adskip_enabled_sub),
+                    kind = NuvioRowKind.Setting,
+                    trailing = if (prefs.adSkipEnabled) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                    onClick = { stateStore.updatePrefs { it.copy(adSkipEnabled = !it.adSkipEnabled) } },
+                )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_adskip_auto),
+                    supporting = stringResource(R.string.nuvio_settings_adskip_auto_sub),
+                    kind = NuvioRowKind.Setting,
+                    enabled = prefs.adSkipEnabled,
+                    trailing = if (prefs.adSkipAuto) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                    onClick = { stateStore.updatePrefs { it.copy(adSkipAuto = !it.adSkipAuto) } },
+                )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_adskip_black),
+                    supporting = stringResource(R.string.nuvio_settings_adskip_black_sub),
+                    kind = NuvioRowKind.Setting,
+                    enabled = prefs.adSkipEnabled,
+                    trailing = if (prefs.adSkipBlackDetect) NuvioTrailing.SwitchOn else NuvioTrailing.SwitchOff,
+                    onClick = { stateStore.updatePrefs { it.copy(adSkipBlackDetect = !it.adSkipBlackDetect) } },
+                )
+            }
+            item {
+                NuvioListRow(
+                    label = stringResource(R.string.nuvio_settings_adskip_parallel, prefs.adSkipParallel),
+                    kind = NuvioRowKind.Setting,
+                    enabled = prefs.adSkipEnabled,
+                    trailing = NuvioTrailing.Chevron,
+                    onClick = {
+                        stateStore.updatePrefs {
+                            val next = when (it.adSkipParallel) {
+                                4 -> 6
+                                6 -> 8
+                                else -> 4
+                            }
+                            it.copy(adSkipParallel = next)
+                        }
+                    },
+                )
+            }
+            item {
+                NuvioListRow(
                     label = stringResource(R.string.nuvio_settings_discover_rows),
                     icon = "discover",
                     kind = NuvioRowKind.Setting,
