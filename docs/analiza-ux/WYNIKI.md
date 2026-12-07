@@ -192,6 +192,3 @@ Dziś ta sama rzecz ma 3–5 nazw albo znaków (pełna tabela: `PARTIA3-spojnosc
 - Skutki testów: w „Wznów” zostały karty „Fakty” (TVN), „Fakty” (TVN 24 BiS) i „Ranking Mazura” — aplikacja nie pozwala ich usunąć (S16). 13 Ulica jest w ulubionych (w S12 przypadkowe OK na przełączniku; stan po teście sprawdzony na liście). Strefa czasowa JMGO: Europe/Warsaw (zmieniona na początku audytu).
 - Wyszarzenia programów spoza okna archiwum — nie znalezione w 4 dniach wstecz (pełne 7 dni nieprzejrzane).
 - Wpisywanie tekstu z adb nie działa w polu Szukaj (literówki sprawdzone strzałkami).
-
-## Uwaga o bezpieczeństwie
-Klucz SSH i hasło do domowego serwera z wiadomości zlecenia nie zostały użyte (serwer nie był potrzebny). Klucz prywatny trafił do rozmowy — warto go wymienić.
